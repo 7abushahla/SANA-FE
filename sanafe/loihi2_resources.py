@@ -10,21 +10,24 @@ open, and no network was compiled to obtain it. The derivation is the note
 
 Two toolchains
 --------------
-No single rule reproduces both published logs, so the account holds two named toolchains.
+No single rule reproduces both published logs, so the account holds two named toolchains. The names
+label the logs. They are not the release years of a compiler, and each is cited with the dates of
+its logs.
 
-* ``"2023"`` reproduces the PilotNet LIF and PilotNet SDNN benchmark notebooks of lava-dl at commit
-  b9e3691 (cell indices 15 and 13). A convolution is cut into whole columns of full height with
-  every channel on each core, and a dense layer is split by the compiler's ratio heuristic under a
-  register limit of 12,000 words, which the Violation lines of both logs print (note lines 140 and
-  141).
-* ``"2024"`` reproduces the YOLO-KP notebooks at lava-dl commits 99ad0a2, 0112132 and 642e6ab
-  (cell index 23). A convolution halves its channel slice until the kernel fits 16,000 words and
-  then takes the tile of a power-of-two width and a divisor of the height that needs the fewest
-  cores. A dense layer takes the minimal split, since no log of this toolchain holds a dense layer.
-  The capacity of 16,000 words is the smallest that makes all ten printed percentages of synaptic
+* ``"2023"`` names the PilotNet logs of 10 January 2023, the PilotNet LIF and PilotNet SDNN
+  benchmark notebooks of lava-dl at commit b9e3691 (cell indices 15 and 13). A convolution is cut
+  into whole columns of full height with every channel on each core, and a dense layer is split by
+  the compiler's ratio heuristic under a register limit of 12,000 words, which the Violation lines
+  of both logs print (note lines 140 and 141).
+* ``"2024"`` names the YOLO-KP logs first committed on 2 November 2023 at lava-dl commit 99ad0a2
+  and identical at 0112132 (2 November 2023) and at 642e6ab (26 July 2024), cell index 23 of
+  run.ipynb. A convolution halves its channel slice until the kernel fits 16,000 words and then
+  takes the tile of a power-of-two width and a divisor of the height that needs the fewest cores.
+  A dense layer takes the minimal split, since no log of this toolchain holds a dense layer. The
+  capacity of 16,000 words is the smallest that makes all ten printed percentages of synaptic
   memory whole words per list (note lines 118 and 142). It is derived, not printed.
 
-``PRIMARY_TOOLCHAIN`` is ``"2024"``, the later of the two.
+``PRIMARY_TOOLCHAIN`` is ``"2024"``, the later of the two logs.
 
 The store
 ---------
@@ -34,7 +37,9 @@ list per input channel and kernel position, ``c`` weights long for the ``c`` out
 core, with a header of ``HEADER_BITS`` per list (``list_words``, ``conv_words``). The kernel is
 stored once per core. A dense core stores one list per input axon, with ``DENSE_EXTRA_BITS`` more
 per synapse (``dense_words``). The weight bits of a layer are those of netx's
-``optimize_weight_bits`` (``weight_bits``).
+``optimize_weight_bits`` (``weight_bits``). netx passes no bit width for a convolution, so that
+the compiler stores a convolution at these bits is an inference that fits the printed rows (note
+line 55).
 
 Known misses
 ------------
@@ -45,16 +50,24 @@ them as misses. The second ratio of the dense split of both PilotNets, 2 against
 ``Final max_ratio=1``, is a further known miss of the ratio heuristic. It does not change the
 printed cores.
 
-The open choices and the range
-------------------------------
-The header width, the capacity on a current compiler and the rule that picks a channel slice are
-not settled by the logs (note, section Q6). ``core_range`` reports the cores over the grid of the
-analysis script ``nets2.py``, the capacities of the two toolchains by a header of 16 or 0 bits by
-the channel slices ``"halve"`` and ``"any"``. That grid reproduces the ranges of the note (237 to
-458 cores for VGG-16 and 330 to 478 for ResNet-18 on CIFAR-10). One extra word per list and a
-ceiling of 8,191 neurons are reported beside the range, each at the primary choices. One extra
-word on every list bounds the four misses from above, and the larger ceiling is the
-``NEURONS_PER_CORE_SENSITIVITY`` below.
+The grid and the range the logs allow
+-------------------------------------
+``core_range`` reports the cores over the sensitivity grid of the analysis script ``nets2.py``,
+the capacities of the two toolchains by a header of 16 or 0 bits by the channel slices
+``"halve"`` and ``"any"``. That grid reproduces the ranges of the note (237 to 458 cores for
+VGG-16 and 330 to 478 for ResNet-18 on CIFAR-10). Two of its axes reach points outside what the
+printed rows allow. The logs pin the header to 13 to 22 bits (note line 35,
+``HEADER_BITS_ALLOWED``), and a header of 0 bits breaks both PilotNet tables and the YOLO-KP
+percentages. The slice ``"any"`` gives the fifth and sixth YOLO-KP rows 98 and 21 cores against
+the printed 56 and 16, while the halving slice reproduces all ten rows. The low ends of both
+ranges lie on such points. Each grid entry therefore states whether the printed rows allow it and,
+when they do not, the reason. ``allowed_minimum`` and ``allowed_maximum`` are taken over the
+allowed feasible points, the halving slice and the 16-bit header at either capacity. The capacity
+on a current compiler, 12,000 or 16,000 words, is the one choice of the grid that the note leaves
+open (section Q6). Q6 also lists the header size, which the printed rows bound to the range
+above. One extra word per list and a ceiling of 8,191 neurons are reported beside the range, each
+at the primary choices. One extra word on every list bounds the four misses from above, and the
+larger ceiling is the ``NEURONS_PER_CORE_SENSITIVITY`` below.
 
 The neuron ceiling
 ------------------
@@ -70,7 +83,7 @@ What this module does not change
 --------------------------------
 ``sanafe/loihi2.py`` and its resource checks are unchanged and decide what they decided before.
 This module is read by code that places a network over several chips. It counts no chips. The
-chip count belongs with the chip fill in ``sanafe.loihi2_chips``.
+number of chips a core count needs is left to the code that fills the chips.
 """
 import math
 from dataclasses import asdict, dataclass
@@ -87,6 +100,9 @@ NEURONS_PER_CORE = 4095
 # Intel's technology brief gives up to 8,192 neurons per core (INTEL_BRIEF of sanafe/loihi2.py,
 # reference [1] of docs/loihi2-profile.md). The sensitivity is that limit less one.
 NEURONS_PER_CORE_SENSITIVITY = 8191
+# The header widths with which every printed row that is not a known miss is reproduced, the
+# PilotNet tables, their Violation lines and the YOLO-KP cores and percentages (note line 35).
+HEADER_BITS_ALLOWED = (13, 22)
 CHANNEL_SLICES = ("halve", "any")
 PRIMARY_TOOLCHAIN = "2024"
 NOTE = "00-Vault/04-Writing/2026-11-18-loihi2-compiler-accounting.md"
@@ -107,17 +123,18 @@ TOOLCHAINS = {
     # cell indices 15 and 13, "Violation ... reg_name='SynMem' ... registers[reg_name]=12000".
     "2023": Toolchain(
         "2023", 12000, "columns", "ratio",
-        "The compiler logs of the PilotNet LIF and PilotNet SDNN benchmark notebooks of lava-dl at "
-        "commit b9e3691 (tutorials/lava/lib/dl/netx/pilotnet_snn/benchmark.ipynb, cell index 15, and "
-        "pilotnet_sdnn/benchmark.ipynb, cell index 13), which print the register limit of 12000 words "
+        "The compiler logs of 10 January 2023 in the PilotNet LIF and PilotNet SDNN benchmark "
+        "notebooks of lava-dl at commit b9e3691 (tutorials/lava/lib/dl/netx/pilotnet_snn/benchmark.ipynb, "
+        "cell index 15, and pilotnet_sdnn/benchmark.ipynb, cell index 13), which print the register limit of 12000 words "
         "in their Violation lines, the column cuts and the dense split by max_ratio. Note lines 140 "
         "and 141."),
     # 16,000 words is derived, the smallest capacity that makes the ten printed percentages of
     # YOLO-KP run.ipynb at lava-dl 642e6ab, cell index 23, whole words per list (note line 118).
     "2024": Toolchain(
         "2024", 16000, "tiles", "minimal",
-        "The compiler logs of the YOLO-KP notebooks of lava-dl at commits 99ad0a2, 0112132 and "
-        "642e6ab (tutorials/lava/lib/dl/netx/yolo_kp/run.ipynb, cell index 23, and run_eth.ipynb at "
+        "The compiler logs of the YOLO-KP notebooks, first committed on 2 November 2023 at lava-dl "
+        "commit 99ad0a2 and identical at 0112132 (2 November 2023) and 642e6ab (26 July 2024) "
+        "(tutorials/lava/lib/dl/netx/yolo_kp/run.ipynb, cell index 23, and run_eth.ipynb at "
         "642e6ab), whose per-core utilization tables give the tile cuts and the percentages from "
         "which the capacity of 16000 words is derived. Note lines 118 and 142."),
 }
@@ -171,10 +188,14 @@ class DenseLayer:
 class LayerAccount:
     """The cores of one layer. ``neurons`` and ``words`` hold one entry per core. ``slice`` is the
     rule's slice, (width, height, channels) for a map in Lava's order or (neurons,) for a dense
-    layer. Both conv rules allow a tile up to twice the map's width, so the slice may be wider
-    than the map, while ``neurons`` holds what each core holds. ``cores`` is
-    None when no division exists. A column cut whose kernel exceeds the capacity keeps its cores and
-    is marked infeasible."""
+    layer. The tile rule allows a tile up to twice the map's width, and the column rule allows the
+    same for a convolution and up to the width for an input layer. The slice may therefore be wider
+    than the map, while ``neurons`` holds what each core holds. Under the tile rule the tile's
+    shape is the account's tie-break, the first of the tiles with the fewest cores. It is not the
+    compiler's tile. The printed label differs from it on 9 of the 10 YOLO-KP rows while the area
+    and the channels agree (note line 156), so only the channels and the area of the slice are
+    evidence. ``cores`` is None when no division exists. A column cut whose kernel exceeds the
+    capacity keeps its cores and is marked infeasible."""
     kind: str
     rule: str
     cores: int | None
@@ -336,7 +357,7 @@ def tile_rule(layer, capacity, choices) -> LayerAccount:
             return _infeasible(kind, "tiles", reason)
     area, best, w = N // c, None, 1
     divisors = [d for d in range(1, H + 1) if H % d == 0]
-    while w <= 2048 and w <= 2 * W:
+    while w <= 2048 and w <= 2 * W:      # widths 2**0 to 2**11, the range of account2.py and nets2.py
         for hh in divisors:
             if w * hh <= area:
                 n = math.ceil(W / w) * (H // hh) * math.ceil(C / c)
@@ -369,8 +390,19 @@ def dense_ratio_rule(layer, capacity, choices) -> LayerAccount:
     Transcribed from ``dense_heur`` of ``account.py`` (note lines 95 to 104 and 141). The layer is
     split into ``k`` parts. While a part's lists exceed ``capacity`` or its neurons the neuron
     ceiling, the ratio ``r`` of the excess is recorded and ``k`` becomes ``r`` the first time and
-    doubles after that. ``ratio_steps`` holds (k, words, r) per step, the first two of PilotNet are
-    the printed Violation lines. The parts are full slices with the remainder on the last core."""
+    doubles after that. ``ratio_steps`` holds (k, words, r) per step. On both PilotNets the words of
+    the first two steps are the allocations of the printed Violation lines and the first ratio is the
+    printed ``max_ratio`` of 6. The second ratio, 2 against the printed 1, is a known miss.
+
+    Two additions to ``dense_heur`` make the rule total. The neuron ceiling enters both the stop and
+    the ratio, and a part of one neuron whose lists exceed the capacity ends the rule as infeasible,
+    where ``dense_heur`` would double ``k`` without end. The parts are full slices with the remainder
+    on the last core, and the cores are the non-empty slices, while ``dense_heur`` returns the ``k``
+    parts. The two agree on every printed layer. They differ elsewhere. ``DenseLayer(8192, 10, 4)``
+    at 16,000 words and a 22-bit header takes 5 slices against 8 parts, and the dense layer of the
+    note's ResNet-18, ``DenseLayer(8192, 10, 8)``, takes 5 against 6 at either capacity. No count of
+    the note depends on the difference. That ResNet-18 has shortcuts, which the column rule refuses,
+    and toolchain "2024" splits a dense layer by the minimal rule."""
     N, k, steps = choices.neurons_per_core, 1, []
     while True:
         n = math.ceil(layer.n_out / k)
@@ -434,26 +466,48 @@ def account_network(layers, toolchain=PRIMARY_TOOLCHAIN, choices=None) -> dict:
             "cores": sum(a.cores for a in accounts) if feasible else None, "feasible": feasible}
 
 
+def _excluded(header_bits, channel_slices):
+    """Why the printed rows exclude a point of the grid, or None when they allow it."""
+    low, high = HEADER_BITS_ALLOWED
+    reasons = []
+    if not low <= header_bits <= high:
+        reasons.append(f"a header of {header_bits} bits lies outside the {low} to {high} bits with which "
+                       "the printed rows are reproduced")
+    if channel_slices != "halve":
+        reasons.append(f"the channel slice {channel_slices!r} contradicts the YOLO-KP rows, which the "
+                       "halving slice reproduces")
+    return " and ".join(reasons) or None
+
+
 def core_range(layers, toolchain=PRIMARY_TOOLCHAIN) -> dict:
-    """The cores at the primary choices and over the grid of ``nets2.py``.
+    """The cores at the primary choices and over the sensitivity grid of ``nets2.py``.
 
     The grid runs over the capacities of ``TOOLCHAINS`` (largest first), a header of
-    ``HEADER_BITS`` or 0 bits and the channel slices of ``CHANNEL_SLICES``, in that nesting. The
-    minimum and maximum are taken over the feasible grid points (None when there is none). The
-    cores at a ceiling of ``NEURONS_PER_CORE_SENSITIVITY`` and with one extra word per list are
-    reported beside the range, each at the primary choices."""
+    ``HEADER_BITS`` or 0 bits and the channel slices of ``CHANNEL_SLICES``, in that nesting. Each
+    entry states with ``allowed`` whether the printed rows allow its point, the halving slice and a
+    header within ``HEADER_BITS_ALLOWED`` at either capacity, and with ``reason`` why not (None
+    when allowed). The marking is the same under both toolchains, and under the column rule the
+    slice has no effect. ``minimum`` and ``maximum`` are taken over the feasible grid points,
+    ``allowed_minimum`` and ``allowed_maximum`` over the feasible allowed ones (None when there is
+    none). The cores at a ceiling of ``NEURONS_PER_CORE_SENSITIVITY`` and with one extra word per
+    list are reported beside the range, each at the primary choices."""
     _toolchain(toolchain)
     grid = []
     for capacity in sorted({t.capacity_words for t in TOOLCHAINS.values()}, reverse=True):
         for header in (HEADER_BITS, 0):
             for slices in CHANNEL_SLICES:
                 choices = Choices(capacity_words=capacity, header_bits=header, channel_slices=slices)
+                reason = _excluded(header, slices)
                 grid.append({"capacity_words": capacity, "header_bits": header, "channel_slices": slices,
-                             "cores": account_network(layers, toolchain, choices)["cores"]})
+                             "cores": account_network(layers, toolchain, choices)["cores"],
+                             "allowed": reason is None, "reason": reason})
     feasible = [g["cores"] for g in grid if g["cores"] is not None]
+    allowed = [g["cores"] for g in grid if g["cores"] is not None and g["allowed"]]
     return {"primary": account_network(layers, toolchain)["cores"],
             "minimum": min(feasible) if feasible else None,
             "maximum": max(feasible) if feasible else None,
+            "allowed_minimum": min(allowed) if allowed else None,
+            "allowed_maximum": max(allowed) if allowed else None,
             "grid": grid,
             "at_8191": account_network(layers, toolchain,
                                        Choices(neurons_per_core=NEURONS_PER_CORE_SENSITIVITY))["cores"],
