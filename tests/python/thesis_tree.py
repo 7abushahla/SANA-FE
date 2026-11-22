@@ -1,16 +1,18 @@
 """Where the tests marked ``thesis`` find the Thesis repository, and what they need from it.
 
-Six modules of this folder read files or import packages that live outside the
+Seven modules of this folder read files or import packages that live outside the
 fork: the lava-dl checkout and the PilotNet LIF network file that
 ``SANA-FE-thesis/calibration/deployments/pilotnet_lif/fetch.py`` fetches, the
 PilotNet SDNN network file of the same checkout, the network facts that the
-same script writes into the Thesis repository, the rate scenarios of the
-``mixed-horizon-snn`` submodule, and Lava, some of them with this project's
-integer IF extension (the ``Lava`` submodule). ``ROOT`` is the folder that
-holds them, the environment variable ``SANAFE_THESIS_ROOT`` when it is set and
-the fork's parent folder otherwise. ``conftest.py`` uses ``absent`` to fail
-such a module with one message, and a checkout of the fork alone runs
-``pytest -m "not thesis"``, which does not collect the six modules.
+same script writes into the Thesis repository, the pins of the PilotNet SDNN
+deployment and the records of the calibration ledger in the same repository,
+the rate scenarios of the ``mixed-horizon-snn`` submodule, and Lava, some of
+them with this project's integer IF extension (the ``Lava`` submodule).
+``ROOT`` is the folder that holds them, the environment variable
+``SANAFE_THESIS_ROOT`` when it is set and the fork's parent folder otherwise.
+``conftest.py`` uses ``absent`` to fail such a module with one message, and a
+checkout of the fork alone runs ``pytest -m "not thesis"``, which does not
+collect the seven modules.
 """
 import importlib.util
 import os
@@ -23,6 +25,8 @@ PILOTNET = (ROOT / "data" / "calibration" / "lava-dl" / "tutorials" / "lava" / "
             / "netx" / "pilotnet_snn" / "network.net")
 PILOTNET_SDNN = PILOTNET.parents[1] / "pilotnet_sdnn" / "network.net"
 FACTS_DIR = ROOT / "SANA-FE-thesis" / "calibration" / "deployments" / "pilotnet_lif"
+SDNN_PINS = FACTS_DIR.parent / "pilotnet_sdnn" / "artifacts.json"
+LEDGER = ROOT / "SANA-FE-thesis" / "calibration" / "ledger" / "records"
 RATES = ROOT / "mixed-horizon-snn" / "rates" / "loihi2_scenarios.json"
 
 
@@ -47,6 +51,11 @@ REQUIREMENTS = {
     "facts": ((FACTS_DIR / "network_facts.json").is_file,
               f"the network facts {FACTS_DIR / 'network_facts.json'} (a file of the Thesis "
               f"repository written by {FETCH})"),
+    "sdnn_pins": (SDNN_PINS.is_file, f"the pins {SDNN_PINS} of the PilotNet SDNN deployment (a file "
+                                     "of the Thesis repository)"),
+    "ledger": (lambda: LEDGER.is_dir() and _importable("yaml"),
+               f"either the ledger records {LEDGER} (a folder of the Thesis repository) or the "
+               "package PyYAML that reads them"),
     "rates": (RATES.is_file, f"the rate scenarios {RATES} (from the mixed-horizon-snn "
                              "submodule, git submodule update --init mixed-horizon-snn)"),
 }
@@ -57,6 +66,8 @@ MODULES = {
     "test_graded_lava.py": ("lava", "lava_qcfs"),
     "test_sdnn_lava.py": ("lava",),
     "test_sdnn_network.py": ("h5py", "lava", "lava_dl", "pilotnet_sdnn"),
+    "test_loihi2_resources_printed.py": ("h5py", "lava_dl", "pilotnet", "pilotnet_sdnn", "facts",
+                                         "sdnn_pins", "ledger"),
 }
 
 
