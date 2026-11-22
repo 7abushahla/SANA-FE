@@ -21,7 +21,9 @@ comment line stating that it is n copies of one chip in a row, since the counts 
 of the candidate describe one chip. One chip returns the text unchanged, so it loads to the
 candidate and carries the candidate's fingerprint. ``chips=False`` gives the flat mesh of the
 same width without a chip width, a mesh with no boundary. A text that already holds a line
-``chip_width`` is refused, since it is not the text of one chip.
+``chip_width`` is refused, since it is not the text of one chip. So is a text that already holds
+the comment line of several chips, such as the flat mesh of ``chips=False``, which would
+otherwise be widened twice.
 
 The barrier
 -----------
@@ -38,9 +40,13 @@ chip. The architecture attribute ``latency_chip_crossing`` is the time in second
 holds such a link. The detailed timing model lets a message enter the first link of its route at
 its send time after any blocking delay, wait until the link is free, hold it for the crossing
 latency and pass every boundary of its route in order before its on-chip delay. A message that
-waits stays in flight on its on-chip route. The links are free at the start of every step. The
-simple timing model adds one crossing latency per boundary to the network delay of a message
-and lasts a step at least as long as the busiest link.
+waits stays in flight on its on-chip route. The links are free at the start of every step. A
+link serves messages in the order the scheduler handles them and does not use idle gaps. A
+message that reserves a later link on a route over several boundaries, or a blocked message
+whose send time moved, can make a message handled after it wait behind it while the link sits
+idle. This biases the modeled time upward. The simple timing model adds one crossing latency
+per boundary to the network delay of a message and lasts a step at least as long as the busiest
+link.
 
 The crossing latency is the receive cost of the profile (``latency_message_in``) times a factor,
 ``crossing_seconds(factor)``, which ``multichip_yaml`` writes when given a factor. The band of the
@@ -49,13 +55,17 @@ factor, ``CROSSING_FACTOR_BAND``, is 7.5 to 30, with the sources of both ends in
 first Loihi, "roughly 30x lower bandwidth" (Davies et al., Proc. IEEE, 2021). The lower end is
 that ratio divided by the "4x faster asynchronous chip-to-chip signaling" of Loihi 2, a figure
 from circuit simulation (Intel, Taking Neuromorphic Computing to the Next Level with Loihi 2,
-2021, page 3 and its footnote 3). It assumes that the on-chip link rate of Loihi 2 equals that
-of Loihi 1. Page 6 of the same brief states that the links between chips are fewer and slower
-than the links on a chip. An architecture without a crossing latency is the flat mesh, in which
-a crossing is one on-chip hop, the lower bound on the cost of a crossing. ``CROSSING_ENERGY``
-states how the energy of a crossing is charged, as the one east or west hop it is on the flat
-mesh, for which no source gives a value. ``NO_CROSSING_SOURCE`` states that no source gives the
-cost of a message between chips.
+2021, page 3 and its footnote 3). Page 6 of the same brief states that the links between chips
+are fewer and slower than the links on a chip. The lower end assumes that the on-chip link rate
+of Loihi 2 equals that of Loihi 1. Both ends assume that a 32-bit message holds an on-chip link
+for one receive cost (``latency_message_in``), so that a link slower by a factor holds it for
+the factor times the receive cost. This assumption turns a ratio of bandwidths into a multiple
+of the receive cost. An architecture without a crossing latency charges messages as the flat
+mesh does, where a crossing is one on-chip hop, the lower bound on the cost of a crossing. The
+barrier over several chips still applies to it. ``CROSSING_ENERGY`` states how the energy of a
+crossing is charged, as the one east or west hop it is on the flat mesh, for which no source
+gives a value. ``NO_CROSSING_SOURCE`` states that no source gives the cost of a message between
+chips.
 
 What is not modeled
 -------------------
@@ -92,16 +102,19 @@ _RECEIVE = re.compile(r"latency_message_in: ([0-9.eE+-]+)")
 _MODES = ("packed", "spread")
 _NOTE = ("# This architecture is {n} copies of one chip in a row. The counts in the comments "
          "below describe one chip.\n")
+_NOTE_LINE = re.compile("^" + r"\d+".join(re.escape(part)
+                                          for part in _NOTE.rstrip("\n").split("{n}")) + "$",
+                        re.MULTILINE)
 
 CROSSING_FACTOR_BAND = (7.5, 30.0)
 CROSSING_FACTOR_SOURCES = {
     30.0: ("The links between chips of the first Loihi have \"roughly 30x lower bandwidth\" than "
            "its links on a chip. Davies et al., Proc. IEEE, 2021."),
-    7.5: ("The ratio of 30 divided by the \"4x faster asynchronous chip-to-chip signaling\" of "
-          "Loihi 2, a figure from circuit simulation. Intel, Taking Neuromorphic Computing to "
-          "the Next Level with Loihi 2, 2021, page 3 and its footnote 3. Page 6 states that the "
-          "links between chips are fewer and slower than the links on a chip. The value assumes "
-          "that the on-chip link rate of Loihi 2 equals that of Loihi 1."),
+    7.5: ("30 divided by the \"4x faster asynchronous chip-to-chip signaling\" of Loihi 2, a "
+          "figure from circuit simulation. Intel, Taking Neuromorphic Computing to the Next "
+          "Level with Loihi 2, 2021, page 3 and its footnote 3. Page 6 states that the links "
+          "between chips are fewer and slower than the links on a chip. The value assumes that "
+          "the on-chip link rate of Loihi 2 equals that of Loihi 1."),
 }
 NO_CROSSING_SOURCE = "No source gives the cost of a message between chips."
 CROSSING_ENERGY = ("A crossing is charged as the one east or west hop it is on the flat mesh. "
@@ -155,13 +168,13 @@ def multichip_yaml(n_chips, factor=None, *, chips=True, text=None):
     """The text of an architecture of ``n_chips`` chips in a row.
 
     ``text`` is the text of one chip, the candidate's when ``None``. A text that already holds a
-    line ``chip_width`` raises ``ValueError``. One chip returns the text unchanged. Otherwise the
-    architecture name gets the suffix ``_chips{n}`` (``_flat{n}`` when ``chips`` is false), the
-    width becomes ``n`` times the width, the tile range ``loihi_tile[0..k]`` covers ``n`` times
-    the tiles, with ``chips`` the line ``chip_width: <width>`` is inserted after the height, and
-    one comment line stating that the text is n copies of one chip is put first. Each of these
-    lines must occur exactly once, and the tile range must hold ``width * height`` tiles, else
-    ``ValueError``.
+    line ``chip_width`` or the comment line of several chips raises ``ValueError``. One chip
+    returns the text unchanged. Otherwise the architecture name gets the suffix ``_chips{n}``
+    (``_flat{n}`` when ``chips`` is false), the width becomes ``n`` times the width, the tile
+    range ``loihi_tile[0..k]`` covers ``n`` times the tiles, with ``chips`` the line
+    ``chip_width: <width>`` is inserted after the height, and one comment line stating that the
+    text is n copies of one chip is put first. Each of these lines must occur exactly once, and
+    the tile range must hold ``width * height`` tiles, else ``ValueError``.
 
     With a ``factor`` the line ``latency_chip_crossing: <crossing_seconds(factor, text)>`` is
     inserted after the line ``chip_width`` and the name suffix becomes ``_chips{n}_x{factor:g}``.
@@ -174,6 +187,9 @@ def multichip_yaml(n_chips, factor=None, *, chips=True, text=None):
     if _CHIP_WIDTH.search(text):
         raise ValueError("The text already holds a line chip_width, so it is not the text of "
                          "one chip")
+    if _NOTE_LINE.search(text):
+        raise ValueError("The text already holds the comment line of several chips, so it is "
+                         "not the text of one chip")
     if factor is not None and (n == 1 or not chips):
         raise ValueError("a crossing needs a boundary, which needs two chips or more with "
                          "chips=True")

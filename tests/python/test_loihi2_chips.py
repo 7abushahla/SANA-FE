@@ -177,6 +177,16 @@ def test_a_text_that_already_has_a_chip_width_is_refused():
             multichip_yaml(n, text=multichip_yaml(2))
 
 
+def test_a_text_that_already_has_the_comment_of_several_chips_is_refused():
+    # The flat mesh holds no chip width, so without the refusal it would be widened twice.
+    flat = multichip_yaml(2, chips=False)
+    for n in (1, 2):
+        with pytest.raises(ValueError, match="several chips"):
+            multichip_yaml(n, text=flat)
+        with pytest.raises(ValueError, match="several chips"):
+            multichip_yaml(n, chips=False, text=flat)
+
+
 def test_the_layout_of_three_chips():
     assert chip_layout(load_loihi2_multichip(3)) == dict(
         width=24, height=4, chip_width=8, chips=3, tiles_per_chip=32, cores_per_tile=4,
@@ -337,9 +347,32 @@ def test_a_route_over_two_boundaries_pays_two_crossings_and_the_opposite_link_is
     edges = [("input", 0, "layer_0", 0, 1), ("input", 1, "layer_0", 1, 1)]
     flat, link = (run(make_chip(groups, edges, arch=load_loihi2_multichip(3, f))[0], 1)
                   for f in (None, 30.0))
+    # Both messages hold their links over the same interval only if they are sent together.
+    sends = [m["send_timestamp"] for m in real(link)]
+    assert len(sends) == 2 and sends[0] == sends[1]
     east = msg(link, 28, 64)["received_timestamp"] - msg(flat, 28, 64)["received_timestamp"]
     west = msg(link, 36, 28)["received_timestamp"] - msg(flat, 36, 28)["received_timestamp"]
     assert east == pytest.approx(2 * c(30.0), rel=1e-9) and west == pytest.approx(c(30.0), rel=1e-9)
+
+
+def test_a_contended_westward_link_serves_messages_in_handling_order():
+    """Sources on chip 1 (tile 36) and chip 2 (tile 64) of three chips send with equal send times
+    to two cores of tile 28 on chip 0. The message from chip 2 is handled first. It holds boundary
+    1 west and then boundary 0 west. The message from chip 1 waits behind it at boundary 0 west
+    and leaves that link one crossing after it, although the link is idle during the first
+    crossing. A link serves messages in handling order and does not use idle gaps."""
+    groups = [("input", "loihi_if_gated", [DRIVEN, DRIVEN], [(36, 0), (64, 0)]),
+              ("layer_0", "loihi_if_gated", [dict(DST), dict(DST)], [(28, 0), (28, 1)])]
+    edges = [("input", 0, "layer_0", 0, 1), ("input", 1, "layer_0", 1, 1)]
+    flat, link = (run(make_chip(groups, edges, arch=load_loihi2_multichip(3, f))[0], 1)
+                  for f in (None, 30.0))
+    for out in (flat, link):
+        sends = [m["send_timestamp"] for m in real(out)]
+        assert len(sends) == 2 and sends[0] == sends[1]
+    from_2 = msg(link, 64, 28)["received_timestamp"] - msg(flat, 64, 28)["received_timestamp"]
+    from_1 = msg(link, 36, 28)["received_timestamp"] - msg(flat, 36, 28)["received_timestamp"]
+    assert from_2 == pytest.approx(2 * c(30.0), rel=1e-9)
+    assert from_1 == pytest.approx(3 * c(30.0), rel=1e-9)
 
 
 def test_a_network_inside_one_chip_runs_as_on_the_flat_mesh_at_a_factor_of_30():
@@ -379,6 +412,24 @@ def test_the_simple_model_adds_the_busiest_link():
     out = chip.sim(1, timing_model="simple", message_trace=True)
     table = sync(arch)
     assert out["sim_time"] == pytest.approx(2 * c(30.0) + table[max(table)], rel=1e-12)
+
+
+def test_the_simple_model_holds_each_link_and_direction_apart():
+    """One message east and one west over boundary 0 of two chips. Each link carries one message,
+    so the busiest link holds one crossing, not two. Without a crossing latency the simple model's
+    network delay of a message is its minimum hop delay."""
+    groups = [("input", "loihi_if_gated", [DRIVEN, DRIVEN], [(28, 0), (32, 1)]),
+              ("layer_0", "loihi_if_gated", [dict(DST), dict(DST)], [(32, 0), (28, 1)])]
+    edges = [("input", 0, "layer_0", 0, 1), ("input", 1, "layer_0", 1, 1)]
+    outs = {}
+    for f in (None, 30.0):
+        chip, arch = make_chip(groups, edges, arch=load_loihi2_multichip(2, f))
+        outs[f] = chip.sim(1, timing_model="simple", message_trace=True)
+    assert sorted((m["src_x"] // 8, m["dest_x"] // 8) for m in real(outs[30.0])) == [(0, 1), (1, 0)]
+    table = sync(arch)
+    assert outs[30.0]["sim_time"] == pytest.approx(c(30.0) + table[max(table)], rel=1e-12)
+    for a, b in pairs(outs[30.0], outs[None]):
+        assert a["network_delay"] == pytest.approx(b["network_delay"] + c(30.0), rel=1e-12)
 
 
 def test_bad_crossing_latencies_are_refused(tmp_path):

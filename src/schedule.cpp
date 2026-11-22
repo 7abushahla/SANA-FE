@@ -733,13 +733,23 @@ double sanafe::NocInfo::cross_boundaries(
     //  boundary of its route in order, so the next link is entered when the
     //  previous one is left. The on-chip delay of the route is added after
     //  the last link. The chips lie in a row, so the boundaries depend on x
-    //  alone. While it waits, the message stays in flight on its on-chip
-    //  route by the existing density rule, entering the tracked NoC state at
-    //  once and leaving it when received. A wait at a link delays the
-    //  message's arrival, but a destination core's received timestamps still
-    //  never decrease in insertion order, since each is at least the time
-    //  the core finished receiving its previous message. The in-flight
-    //  bookkeeping is therefore unchanged.
+    //  alone.
+    //
+    // A link serves messages in the order the scheduler handles them and
+    //  keeps only the time at which it is next free, so it does not use idle
+    //  gaps. A message that reserves a later link on a route over several
+    //  boundaries, or a blocked message whose send time moved, can make a
+    //  message handled after it wait behind it while the link sits idle. This
+    //  biases the modeled time upward.
+    //
+    // While it waits, the message stays in flight on its on-chip route by
+    //  the existing density rule, entering the tracked NoC state at once and
+    //  leaving it when received. A wait at a link delays the message's
+    //  arrival. While processing delays are finite and nonnegative, a
+    //  destination core's received timestamps still never decrease in
+    //  insertion order, since each is at least the time the core finished
+    //  receiving its previous message. The in-flight bookkeeping is therefore
+    //  unchanged.
     double t = m.sent_timestamp;
     const size_t src_chip = m.src_x / chip_width;
     const size_t dest_chip = m.dest_x / chip_width;
