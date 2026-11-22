@@ -11,6 +11,8 @@ from dataclasses import asdict, dataclass
 import math
 from numbers import Integral, Real
 
+from sanafe.loihi2_chips import boundary_crossings
+
 RUNTIME_PAPER = 'https://arxiv.org/html/2601.10035v2'
 
 
@@ -34,6 +36,10 @@ class RuntimeRates:
     Passing published Loihi 2 rates still requires checking hardware revision,
     neuron program, and workload compatibility before calling the estimate
     calibrated for the thesis network.
+
+    ``boundary_crossing_seconds`` is the time a message holds a boundary link
+    between chips. It is optional, and when given it must be a positive finite
+    number.
     """
     dendop_seconds: float
     synop_seconds: float
@@ -41,6 +47,7 @@ class RuntimeRates:
     link_bits_per_second: float
     barrier_seconds: float
     dense_entries_per_read: int
+    boundary_crossing_seconds: float | None = None
 
     def __post_init__(self):
         for name in ('dendop_seconds', 'synop_seconds', 'synmem_read_seconds',
@@ -49,6 +56,10 @@ class RuntimeRates:
         object.__setattr__(self, 'dense_entries_per_read',
                            _positive_integer(self.dense_entries_per_read,
                                              'dense_entries_per_read'))
+        if self.boundary_crossing_seconds is not None:
+            object.__setattr__(self, 'boundary_crossing_seconds',
+                               _positive_finite(self.boundary_crossing_seconds,
+                                                'boundary_crossing_seconds'))
 
 
 def _neuron_address(item):
@@ -86,6 +97,12 @@ def analyze_binary_chain(manifest, result, *, packet_bits):
     including when they share a router. Same-core connections bypass the NoC
     in this model. Two physical fabrics are aggregated into one effective link
     as in the analytical Loihi 2 model; actual fabric assignment is unknown.
+
+    When the topology holds ``chip_width``, the width of one chip in tiles,
+    each step also lists the messages over each boundary between chips and
+    direction, from ``loihi2_chips.boundary_crossings`` of every real message,
+    and its maxima gain the largest of these counts, ``boundary_messages``.
+    Without ``chip_width`` the output is unchanged.
     """
     packet_bits = _positive_integer(packet_bits, 'packet_bits')
     if manifest.get('execution_profile') not in ('qcfs-if-int24-binary-v1',
@@ -96,6 +113,11 @@ def analyze_binary_chain(manifest, result, *, packet_bits):
     weights = manifest['effective_weights']
     topology = manifest['architecture_profile']['topology']
     width, height = topology['width'], topology['height']
+    chip_width = topology.get('chip_width')
+    if chip_width is not None:
+        chip_width = _positive_integer(chip_width, 'chip_width')
+        if width % chip_width:
+            raise ValueError('chip_width must divide the width of the topology')
     if (not sizes or len(sizes) != len(places) or len(weights) != len(sizes) - 1 or
             any(isinstance(n, bool) or not isinstance(n, Integral) or n < 1 for n in sizes) or
             any(len(w) != sizes[i + 1] or any(len(row) != sizes[i] for row in w)
@@ -149,6 +171,7 @@ def analyze_binary_chain(manifest, result, *, packet_bits):
                 core_counts[place]['dendops'] += size
         link_bits = Counter()
         endpoint_bits = Counter()
+        boundary_messages = Counter()
         fanout_total = 0
         real_messages = 0
         for m in row:
@@ -186,6 +209,9 @@ def analyze_binary_chain(manifest, result, *, packet_bits):
                 endpoint_bits[('router_to_core', dest[0], dest[1])] += packet_bits
             for link in _route_links(expected_src_xy, expected_dest_xy):
                 link_bits[link] += packet_bits
+            if chip_width is not None:
+                boundary_messages.update(boundary_crossings(
+                    expected_src_xy[0], expected_dest_xy[0], chip_width))
         if seen_sources != expected_sources:
             raise ValueError('Emitted source spike is missing its message')
         if perf['spikes'][index] != fanout_total:
@@ -202,9 +228,14 @@ def analyze_binary_chain(manifest, result, *, packet_bits):
         maxima['interrouter_link_bits'] = max(link_bits.values(), default=0)
         maxima['link_bits'] = max(maxima['interrouter_link_bits'],
                                   max(endpoint_bits.values(), default=0))
-        steps.append({'timestep': t, 'messages': real_messages,
-                      'cores': ordered_cores, 'links': links,
-                      'endpoint_links': endpoint_links, 'maxima': maxima})
+        step = {'timestep': t, 'messages': real_messages,
+                'cores': ordered_cores, 'links': links,
+                'endpoint_links': endpoint_links, 'maxima': maxima}
+        if chip_width is not None:
+            step['boundaries'] = [{'boundary': b, 'direction': d, 'messages': n}
+                                  for (b, d), n in sorted(boundary_messages.items())]
+            maxima['boundary_messages'] = max(boundary_messages.values(), default=0)
+        steps.append(step)
     return {'schema_version': 2, 'source': 'SANA-FE binary message and spike traces',
             'updates': count, 'messages': messages_total,
             'packet_bits_assumption': packet_bits,
@@ -245,7 +276,15 @@ def rescale_binary_packet_bits(workload, packet_bits):
 
 
 def max_affine_runtime(workload, rates):
-    """Apply Timcheck et al. Eq. 1 independently of SANA-FE's cost model."""
+    """Apply Timcheck et al. Eq. 1 independently of SANA-FE's cost model.
+
+    With ``rates.boundary_crossing_seconds`` the terms gain ``boundary``, the
+    messages of the busiest boundary link between chips (``boundary_messages``
+    of the step's maxima, 0 when absent) times the crossing time. This term is
+    not in Eq. 1, which models one chip. The crossing time is an assumption on
+    the band of ``loihi2_chips.CROSSING_FACTOR_BAND``, for which no source
+    gives a value. Without it the estimate is unchanged.
+    """
     if not isinstance(rates, RuntimeRates):
         raise ValueError('rates must be an explicit RuntimeRates instance')
     steps = []
@@ -261,12 +300,18 @@ def max_affine_runtime(workload, rates):
             'link': maxima['link_bits'] / rates.link_bits_per_second,
             'barrier': rates.barrier_seconds,
         }
+        if rates.boundary_crossing_seconds is not None:
+            terms['boundary'] = (maxima.get('boundary_messages', 0) *
+                                 rates.boundary_crossing_seconds)
         bottleneck = max(terms, key=terms.get)
         steps.append({'timestep': step['timestep'], 'terms_seconds': terms,
                       'synmem_reads_assumed': reads, 'bottleneck': bottleneck,
                       'lower_bound_seconds': terms[bottleneck]})
+    used = asdict(rates)
+    if rates.boundary_crossing_seconds is None:
+        del used['boundary_crossing_seconds']
     return {'model': 'Timcheck-et-al-2026-max-affine-equation-1',
-            'source': RUNTIME_PAPER, 'rates': asdict(rates),
+            'source': RUNTIME_PAPER, 'rates': used,
             'calibrated_for_loihi2': False,
             'scope': 'conditional lower bound for restricted binary dense chain; no host I/O',
             'steps': steps,

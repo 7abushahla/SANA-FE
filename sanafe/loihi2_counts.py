@@ -24,13 +24,13 @@ Attribution in time
 Every count of step ``t`` comes from the spikes emitted in step ``t``. The
 synaptic work of a spike is attributed to its sending step, as SANA-FE processes
 messages before the next soma update (``analyze_binary_chain`` docstring, lines
-80 and 81, ``step_counts`` docstring). Neuron updates are those of step ``t``.
+91 and 92, ``step_counts`` docstring). Neuron updates are those of step ``t``.
 
 Definitions
 -----------
 Neuron update (DendOp), ``neuron_updates``.
     Every neuron mapped to a core counts one update in every step, with or
-    without input. This is ``analyze_binary_chain`` lines 147 to 149 (the size of
+    without input. This is ``analyze_binary_chain`` lines 169 to 171 (the size of
     every layer valid in the step, and a LIF layer has no window, so every layer
     is valid in every step) and the rule ``idle="full"`` of ``step_counts``
     (``estimate.py`` lines 73 to 75). The other rule of ``estimate.py``,
@@ -56,7 +56,7 @@ Neurons receiving input, ``neurons_receiving``.
 Synaptic operation (SynOp), ``synops``.
     Counted at the destination core, one per spike and synapse. Two conventions.
     ``nonzero`` counts only synapses of nonzero weight. This is
-    ``analyze_binary_chain`` lines 182 and 183 (the nonzero weights of the row
+    ``analyze_binary_chain`` lines 205 and 206 (the nonzero weights of the row
     reached by the spike). ``expanded`` counts every expanded entry, zero weights
     included. ``step_counts`` line 89 counts the synapses SANA-FE emitted
     (``m["spikes"]``). That equals ``nonzero`` for ``netx_to_sanafe``, which does
@@ -72,9 +72,9 @@ Synaptic memory read (SynMem read), ``synmem_reads`` and ``synmem_access_histogr
     A message arriving at a destination core is one access. Its entries are the
     stored weights of the source neuron on that core. Its reads are
     ceil(entries / weights_per_read), and a core's reads are the sum over its
-    accesses. This is ``analyze_binary_chain`` lines 180 and 181 (one access per
+    accesses. This is ``analyze_binary_chain`` lines 203 and 204 (one access per
     message, entries the whole stored row, zero weights included) and
-    ``max_affine_runtime`` lines 254 to 256 (the ceiling per access). The two
+    ``max_affine_runtime`` lines 293 to 295 (the ceiling per access). The two
     implementations differ in two ways. (i) ``analyze_binary_chain`` counts
     stored entries including zeros, ``step_counts`` line 90 counts the emitted
     synapses. (ii) ``analyze_binary_chain`` applies the packing to every access,
@@ -107,7 +107,7 @@ Message, ``messages_out``, ``messages_in`` and ``messages_out_per_spike``.
     and in at the destination core. SANA-FE allocates one axon per source neuron
     and destination core (``sim_allocate_axon`` in ``src/chip.cpp``, ``Message``
     in ``src/message.cpp``), and ``step_counts`` (lines 83 to 86) counts one per
-    SANA-FE message. ``analyze_binary_chain`` (lines 154 to 168 and 193) sends
+    SANA-FE message. ``analyze_binary_chain`` (lines 177 to 191 and 219) sends
     one message per spike of a layer that has a next layer, which is the same
     rule when each layer has one core. The runtime model does not decide the
     rule. Its link microbenchmark uses identity synapses, so every source has
@@ -132,8 +132,8 @@ Directed link bits, ``link_messages`` and ``link_bits``.
     router-to-router link of its dimension-order route, horizontal first, with
     tile coordinates (tile // height, tile % height). A message within one core
     loads no link. Bits are messages times ``message_bits``. This is
-    ``analyze_binary_chain`` lines 184 to 188 with ``_route_links`` (lines 64 to
-    74) and ``step_counts`` lines 91 to 95, which count messages that
+    ``analyze_binary_chain`` lines 207 to 211 with ``_route_links`` (lines 75 to
+    85) and ``step_counts`` lines 91 to 95, which count messages that
     ``estimate_A`` multiplies by the packet width. The two agree. The runtime
     model takes the heaviest link including the core-to-router links and
     aggregates the two physical fabrics (Section VI).
