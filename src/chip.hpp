@@ -115,6 +115,13 @@ public:
     size_t noc_width_in_tiles{1UL};
     size_t noc_height_in_tiles{1UL};
     size_t noc_buffer_size{1UL};
+    // Width of one chip in tiles (0 for one chip) and the number of chips
+    //  holding a mapped core
+    size_t chip_width_in_tiles{0UL};
+    size_t mapped_chips{0UL};
+
+    // Refuses a timing model that does not support this architecture
+    void check_timing_model(TimingModel model) const;
 
 private:
     using TimePoint = std::chrono::steady_clock::time_point;
@@ -172,7 +179,7 @@ private:
     void record_hw_in_use();
     void map_axons();
     void track_mapped_neurons();
-    void track_mapped_tiles_and_cores() noexcept;
+    void track_mapped_tiles_and_cores();
 
     // Energy and latency measurements
     void sim_reset_measurements();

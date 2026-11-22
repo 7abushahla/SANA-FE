@@ -71,6 +71,7 @@ sanafe::SpikingChip::SpikingChip(const Architecture &arch)
         , noc_width_in_tiles(arch.noc_width_in_tiles)
         , noc_height_in_tiles(arch.noc_height_in_tiles)
         , noc_buffer_size(arch.noc_buffer_size)
+        , chip_width_in_tiles(arch.chip_width_in_tiles)
 {
     INFO("Initializing simulation.\n");
     for (const TileConfiguration &tile_config : arch.tiles)
@@ -314,11 +315,14 @@ void sanafe::SpikingChip::track_mapped_neurons()
     }
 }
 
-void sanafe::SpikingChip::track_mapped_tiles_and_cores() noexcept
+void sanafe::SpikingChip::track_mapped_tiles_and_cores()
 {
     // Reset in case this gets called multiple times
     mapped_tiles = 0UL;
     mapped_cores = 0UL;
+    mapped_chips = 0UL;
+    // The chips holding a mapped core, by the x coordinate of their tiles
+    std::set<size_t> chips_used;
 
     for (const Tile &tile : tiles)
     {
@@ -335,8 +339,12 @@ void sanafe::SpikingChip::track_mapped_tiles_and_cores() noexcept
         if (tile_used)
         {
             ++mapped_tiles;
+            chips_used.insert((chip_width_in_tiles > 0UL)
+                            ? (tile.x / chip_width_in_tiles)
+                            : 0UL);
         }
     }
+    mapped_chips = chips_used.size();
 }
 
 std::string sanafe::SpikingChip::get_synapse_hw_name(
@@ -512,6 +520,7 @@ sanafe::RunData sanafe::SpikingChip::sim(const long int timesteps,
         const TimingModel timing_model, const int scheduler_thread_count,
         const TraceFlags trace_flags, const std::string &output_dir)
 {
+    check_timing_model(timing_model);
     RunData rd(total_timesteps + 1);
     rd.timesteps_executed += timesteps;
 
@@ -603,8 +612,30 @@ void sanafe::SpikingChip::sim_timestep_sync(Scheduler &scheduler) const
     // TODO: in future we may want to have the option of simulating this
     //  dynamically e.g., by modeling synchronization messages in the NoC
 
-    // Use a simple table based model for sync costs
-    scheduler.timestep_sync_delay = ts_sync_delay_table.get(mapped_tiles);
+    // Use a simple table based model for sync costs. Over several chips the
+    //  barrier is the entry of the table's largest key, the chip-wide barrier
+    if ((chip_width_in_tiles > 0UL) && (mapped_chips > 1UL))
+    {
+        if (ts_sync_delay_table.values.empty())
+        {
+            throw std::runtime_error("Table is empty");
+        }
+        scheduler.timestep_sync_delay =
+                ts_sync_delay_table.values.rbegin()->second;
+    }
+    else
+    {
+        scheduler.timestep_sync_delay = ts_sync_delay_table.get(mapped_tiles);
+    }
+}
+
+void sanafe::SpikingChip::check_timing_model(const TimingModel model) const
+{
+    if ((model == timing_model_cycle_accurate) && (chip_width_in_tiles > 0UL))
+    {
+        throw std::invalid_argument("The cycle-accurate timing model does not "
+                                    "support an architecture of several chips");
+    }
 }
 
 void sanafe::SpikingChip::reset()

@@ -88,6 +88,9 @@ public:
     size_t noc_width_in_tiles{1UL};
     size_t noc_height_in_tiles{1UL};
     size_t noc_buffer_size{0UL};
+    // Width of one chip in tiles when the mesh is several chips in a row, 0
+    //  for a mesh that is one chip
+    size_t chip_width_in_tiles{0UL};
     BookSimParameters booksim{};
 
     double timestep_delay{0.0};
@@ -110,6 +113,7 @@ struct NetworkOnChipConfiguration
     size_t width_in_tiles{1UL};
     size_t height_in_tiles{1UL};
     size_t link_buffer_size{0UL};
+    size_t chip_width_in_tiles{0UL};
     BookSimParameters booksim{};
 
     double timestep_delay{0.0};

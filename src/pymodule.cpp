@@ -677,6 +677,7 @@ pybind11::dict pysim(sanafe::SpikingChip *self, const long int timesteps,
 {
     sanafe::TimingModel timing_model{sanafe::timing_model_detailed};
     timing_model = sanafe::parse_timing_model(timing_model_str);
+    self->check_timing_model(timing_model);
 
 #ifndef HAVE_OPENMP
     pybind11::print("Warning: multiple threads not supported; flag ignored (",
@@ -1006,6 +1007,12 @@ pybind11::dict pyarchitecture_configuration(const sanafe::Architecture &arch)
     result["width"] = arch.noc_width_in_tiles;
     result["height"] = arch.noc_height_in_tiles;
     result["link_buffer_size"] = arch.noc_buffer_size;
+    // Present only for a mesh of several chips, so that the configuration
+    //  and fingerprint of every other architecture are unchanged
+    if (arch.chip_width_in_tiles > 0UL)
+    {
+        result["chip_width"] = arch.chip_width_in_tiles;
+    }
     pybind11::dict booksim;
     booksim["topology"] = "cmesh";
     booksim["x"] = arch.noc_width_in_tiles;

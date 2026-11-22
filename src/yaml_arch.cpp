@@ -4,6 +4,7 @@
 #include <ios>
 #include <iosfwd>
 #include <iterator>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -439,6 +440,20 @@ sanafe::description_parse_noc_configuration_yaml(
             yaml_required_field<int>(parser, noc_attributes, "height");
     noc.link_buffer_size = yaml_required_field<int>(
             parser, noc_attributes, "link_buffer_size");
+    // An optional chip width (in tiles) makes the mesh several chips in a row
+    const std::optional<int> chip_width =
+            yaml_optional_field<int>(noc_attributes, "chip_width");
+    if (chip_width.has_value())
+    {
+        if ((chip_width.value() <= 0) ||
+                ((noc.width_in_tiles %
+                         static_cast<size_t>(chip_width.value())) != 0UL))
+        {
+            throw std::invalid_argument(
+                    "chip_width must be a positive divisor of width");
+        }
+        noc.chip_width_in_tiles = static_cast<size_t>(chip_width.value());
+    }
 
     const ryml::ConstNodeRef booksim = noc_attributes.find_child("booksim");
     if (!booksim.invalid())
