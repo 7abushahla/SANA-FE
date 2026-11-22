@@ -164,6 +164,10 @@ struct Scheduler
     size_t core_count;
     size_t max_cores_per_tile;
     double timestep_sync_delay;
+    // Width of one chip in tiles (0 for one chip) and the time in seconds
+    //  that a message holds the serial link of a boundary (0 for none)
+    size_t chip_width_in_tiles{0UL};
+    double chip_crossing_latency{0.0};
 };
 
 // NocInfo is used by the scheduler to track the high-level state of the NoC
@@ -186,6 +190,11 @@ public:
     // The time that cores finish receiving their last message, i.e. the
     //  time at which they become free again to process more messages
     std::vector<double> core_finished_receiving;
+    // The time that the serial link of each boundary between chips becomes
+    //  free, two links per boundary. Entry 2b is the eastward link of
+    //  boundary b (between chips b and b + 1) and entry 2b + 1 its westward
+    //  link. Empty without a chip width or a crossing latency
+    std::vector<double> boundary_link_free;
     double mean_in_flight_receive_delay{0.0};
     long int messages_in_noc{0L};
 
@@ -201,6 +210,8 @@ public:
     void update_rolling_averages(const Message& message, bool entering_noc);
     [[nodiscard]] double calculate_route_congestion(
             const Message &message) const;
+    double cross_boundaries(
+            const Message &m, double latency, size_t chip_width);
 
 private:
     static std::pair<int, int> get_route_xy_increments(const Message &m) noexcept;

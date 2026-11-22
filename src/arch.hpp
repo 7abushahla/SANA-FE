@@ -91,6 +91,9 @@ public:
     // Width of one chip in tiles when the mesh is several chips in a row, 0
     //  for a mesh that is one chip
     size_t chip_width_in_tiles{0UL};
+    // Time in seconds that a message holds the serial link of a boundary
+    //  between chips, 0 when a crossing costs no more than an on-chip hop
+    double latency_chip_crossing{0.0};
     BookSimParameters booksim{};
 
     double timestep_delay{0.0};
@@ -114,6 +117,7 @@ struct NetworkOnChipConfiguration
     size_t height_in_tiles{1UL};
     size_t link_buffer_size{0UL};
     size_t chip_width_in_tiles{0UL};
+    double latency_chip_crossing{0.0};
     BookSimParameters booksim{};
 
     double timestep_delay{0.0};

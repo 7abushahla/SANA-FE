@@ -33,6 +33,7 @@ sanafe::Architecture::Architecture(
         , noc_height_in_tiles(noc.height_in_tiles)
         , noc_buffer_size(noc.link_buffer_size)
         , chip_width_in_tiles(noc.chip_width_in_tiles)
+        , latency_chip_crossing(noc.latency_chip_crossing)
         , booksim(noc.booksim)
         , timestep_delay(noc.timestep_delay)
 {

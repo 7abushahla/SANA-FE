@@ -119,6 +119,9 @@ public:
     //  holding a mapped core
     size_t chip_width_in_tiles{0UL};
     size_t mapped_chips{0UL};
+    // Time in seconds that a message holds the serial link of a boundary
+    //  between chips (0 for none)
+    double latency_chip_crossing{0.0};
 
     // Refuses a timing model that does not support this architecture
     void check_timing_model(TimingModel model) const;

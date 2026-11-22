@@ -61,6 +61,15 @@ sanafe::NocInfo::NocInfo(const Scheduler &scheduler)
     messages_received = std::vector<sanafe::MessageFifo>(core_count);
     received_in_order = std::vector<bool>(core_count, true);
     core_finished_receiving = std::vector<double>(core_count);
+    if ((scheduler.chip_width_in_tiles > 0UL) &&
+            (scheduler.chip_crossing_latency > 0.0))
+    {
+        // Two links (east and west) for each boundary between chips, all free
+        //  at the start of the time step
+        const size_t chips =
+                noc_width_in_tiles / scheduler.chip_width_in_tiles;
+        boundary_link_free = std::vector<double>(2UL * (chips - 1UL), 0.0);
+    }
 }
 
 double sanafe::schedule_messages_timestep_simple(
@@ -73,10 +82,27 @@ double sanafe::schedule_messages_timestep_simple(
     // This scheduler is extremely simple and therefore fast (also easily run
     //  in parallel), however, it won't capture any network interactions or
     //  resource contention.
+    //
+    // Over several chips with a crossing latency, each message that crosses
+    //  boundaries is delayed by one crossing latency per boundary, and the
+    //  serial link of each boundary and direction is a further resource. Its
+    //  busy time is the crossing latency times the messages that cross it,
+    //  and the time step lasts at least as long as its busiest link.
     Timestep &ts_data = ts.get();
     const size_t cores = ts_data.messages.size();
     std::vector<double> neuron_processing_latencies(cores, 0.0);
     std::vector<double> message_processing_latencies(cores, 0.0);
+    const size_t chip_width = scheduler.chip_width_in_tiles;
+    const double crossing_latency = scheduler.chip_crossing_latency;
+    const bool boundary_links = (chip_width > 0UL) && (crossing_latency > 0.0);
+    // Entry 2b is the eastward link of boundary b, entry 2b + 1 its westward
+    //  link, as in NocInfo::boundary_link_free
+    std::vector<double> boundary_link_busy;
+    if (boundary_links)
+    {
+        const size_t chips = scheduler.noc_width_in_tiles / chip_width;
+        boundary_link_busy = std::vector<double>(2UL * (chips - 1UL), 0.0);
+    }
     for (size_t sending_core = 0; sending_core < ts_data.messages.size();
             ++sending_core)
     {
@@ -88,6 +114,31 @@ double sanafe::schedule_messages_timestep_simple(
             // Update message delays using very simple timing model
             m.blocking_delay = 0.0; // No blocking modeled
             m.network_delay = m.min_hop_delay;
+            if (boundary_links && !m.placeholder)
+            {
+                const size_t src_chip = m.src_x / chip_width;
+                const size_t dest_chip = m.dest_x / chip_width;
+                size_t crossings = 0UL;
+                if (src_chip < dest_chip)
+                {
+                    for (size_t b = src_chip; b < dest_chip; ++b)
+                    {
+                        boundary_link_busy[2UL * b] += crossing_latency;
+                    }
+                    crossings = dest_chip - src_chip;
+                }
+                else if (src_chip > dest_chip)
+                {
+                    for (size_t b = src_chip; b > dest_chip; --b)
+                    {
+                        boundary_link_busy[(2UL * (b - 1UL)) + 1UL] +=
+                                crossing_latency;
+                    }
+                    crossings = src_chip - dest_chip;
+                }
+                m.network_delay = m.min_hop_delay +
+                        (static_cast<double>(crossings) * crossing_latency);
+            }
         }
     }
 
@@ -98,7 +149,20 @@ double sanafe::schedule_messages_timestep_simple(
             *std::max_element(neuron_processing_latencies.begin(),
                     neuron_processing_latencies.end());
 
-    ts_data.sim_time = std::max(max_message_processing, max_neuron_processing);
+    if (boundary_links)
+    {
+        const double max_link_busy = boundary_link_busy.empty()
+                ? 0.0
+                : *std::max_element(boundary_link_busy.begin(),
+                          boundary_link_busy.end());
+        ts_data.sim_time = std::max({max_message_processing,
+                max_neuron_processing, max_link_busy});
+    }
+    else
+    {
+        ts_data.sim_time =
+                std::max(max_message_processing, max_neuron_processing);
+    }
     // Account for fixed costs per timestep e.g., house-keeping or global sync
     ts_data.sim_time += scheduler.timestep_sync_delay;
     scheduler.timesteps_to_write.push(ts);
@@ -345,8 +409,21 @@ void sanafe::schedule_handle_message(
             path_capacity, m.messages_along_route, congestion_delay);
 
     // Update the messages timestamps, both when the message is received and
-    //  when the receiving core has finished processing it
-    m.network_delay = std::max(m.min_hop_delay, congestion_delay);
+    //  when the receiving core has finished processing it. Over several
+    //  chips with a crossing latency, the message first passes the serial
+    //  links of the boundaries on its route
+    if ((scheduler.chip_width_in_tiles > 0UL) &&
+            (scheduler.chip_crossing_latency > 0.0))
+    {
+        m.network_delay = noc.cross_boundaries(m,
+                                  scheduler.chip_crossing_latency,
+                                  scheduler.chip_width_in_tiles) +
+                std::max(m.min_hop_delay, congestion_delay);
+    }
+    else
+    {
+        m.network_delay = std::max(m.min_hop_delay, congestion_delay);
+    }
     const double earliest_received_time = m.sent_timestamp + m.network_delay;
     m.received_timestamp = std::max(
             noc.core_finished_receiving[dest_core], earliest_received_time);
@@ -643,6 +720,52 @@ double sanafe::NocInfo::calculate_route_congestion(const Message &m) const
 #endif
     assert(flow_density >= (-epsilon));
     return flow_density;
+}
+
+double sanafe::NocInfo::cross_boundaries(
+        const Message &m, const double latency, const size_t chip_width)
+{
+    // Return the time a message spends at the boundaries between chips on
+    //  its route. Each boundary has one serial link per direction for the
+    //  whole edge of the chip. The message enters the first link of its route
+    //  at its send time, after any blocking delay. It waits until the link is
+    //  free and then holds it for the crossing latency. It passes every
+    //  boundary of its route in order, so the next link is entered when the
+    //  previous one is left. The on-chip delay of the route is added after
+    //  the last link. The chips lie in a row, so the boundaries depend on x
+    //  alone. While it waits, the message stays in flight on its on-chip
+    //  route by the existing density rule, entering the tracked NoC state at
+    //  once and leaving it when received. A wait at a link delays the
+    //  message's arrival, but a destination core's received timestamps still
+    //  never decrease in insertion order, since each is at least the time
+    //  the core finished receiving its previous message. The in-flight
+    //  bookkeeping is therefore unchanged.
+    double t = m.sent_timestamp;
+    const size_t src_chip = m.src_x / chip_width;
+    const size_t dest_chip = m.dest_x / chip_width;
+    if (src_chip < dest_chip)
+    {
+        // Eastward over boundaries src_chip to dest_chip - 1
+        for (size_t b = src_chip; b < dest_chip; ++b)
+        {
+            const double link_free = boundary_link_free[2UL * b];
+            t = std::max(link_free, t) + latency;
+            boundary_link_free[2UL * b] = t;
+        }
+    }
+    else if (src_chip > dest_chip)
+    {
+        // Westward over boundaries src_chip - 1 down to dest_chip
+        for (size_t b = src_chip; b > dest_chip; --b)
+        {
+            const size_t link = (2UL * (b - 1UL)) + 1UL;
+            const double link_free = boundary_link_free[link];
+            t = std::max(link_free, t) + latency;
+            boundary_link_free[link] = t;
+        }
+    }
+
+    return t - m.sent_timestamp;
 }
 
 std::pair<int, int> sanafe::NocInfo::get_route_xy_increments(

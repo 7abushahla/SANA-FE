@@ -454,6 +454,25 @@ sanafe::description_parse_noc_configuration_yaml(
         }
         noc.chip_width_in_tiles = static_cast<size_t>(chip_width.value());
     }
+    // An optional crossing latency (in seconds) is the time a message holds
+    //  the serial link of a boundary between chips, so it needs a chip width
+    const std::optional<double> latency_chip_crossing =
+            yaml_optional_field<double>(noc_attributes, "latency_chip_crossing");
+    if (latency_chip_crossing.has_value())
+    {
+        if (!std::isfinite(latency_chip_crossing.value()) ||
+                (latency_chip_crossing.value() < 0.0))
+        {
+            throw std::invalid_argument("latency_chip_crossing must be a finite "
+                                        "number of seconds, zero or more");
+        }
+        if (noc.chip_width_in_tiles == 0UL)
+        {
+            throw std::invalid_argument(
+                    "latency_chip_crossing needs chip_width");
+        }
+        noc.latency_chip_crossing = latency_chip_crossing.value();
+    }
 
     const ryml::ConstNodeRef booksim = noc_attributes.find_child("booksim");
     if (!booksim.invalid())

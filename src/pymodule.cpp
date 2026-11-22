@@ -713,6 +713,8 @@ pybind11::dict pysim(sanafe::SpikingChip *self, const long int timesteps,
     scheduler.buffer_size = self->noc_buffer_size;
     scheduler.core_count = self->core_count;
     scheduler.max_cores_per_tile = self->max_cores_per_tile;
+    scheduler.chip_width_in_tiles = self->chip_width_in_tiles;
+    scheduler.chip_crossing_latency = self->latency_chip_crossing;
     scheduler.timing_model = timing_model;
     schedule_create_threads(scheduler, scheduler_threads);
 
@@ -1012,6 +1014,12 @@ pybind11::dict pyarchitecture_configuration(const sanafe::Architecture &arch)
     if (arch.chip_width_in_tiles > 0UL)
     {
         result["chip_width"] = arch.chip_width_in_tiles;
+    }
+    // Present only above zero, so that the configuration and fingerprint of
+    //  every architecture without a crossing latency are unchanged
+    if (arch.latency_chip_crossing > 0.0)
+    {
+        result["latency_chip_crossing"] = arch.latency_chip_crossing;
     }
     pybind11::dict booksim;
     booksim["topology"] = "cmesh";

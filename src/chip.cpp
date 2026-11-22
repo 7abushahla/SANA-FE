@@ -72,6 +72,7 @@ sanafe::SpikingChip::SpikingChip(const Architecture &arch)
         , noc_height_in_tiles(arch.noc_height_in_tiles)
         , noc_buffer_size(arch.noc_buffer_size)
         , chip_width_in_tiles(arch.chip_width_in_tiles)
+        , latency_chip_crossing(arch.latency_chip_crossing)
 {
     INFO("Initializing simulation.\n");
     for (const TileConfiguration &tile_config : arch.tiles)
@@ -530,6 +531,8 @@ sanafe::RunData sanafe::SpikingChip::sim(const long int timesteps,
     scheduler.buffer_size = noc_buffer_size;
     scheduler.core_count = core_count;
     scheduler.max_cores_per_tile = max_cores_per_tile;
+    scheduler.chip_width_in_tiles = chip_width_in_tiles;
+    scheduler.chip_crossing_latency = latency_chip_crossing;
     scheduler.timing_model = timing_model;
     schedule_create_threads(scheduler, scheduler_thread_count);
 
@@ -616,12 +619,8 @@ void sanafe::SpikingChip::sim_timestep_sync(Scheduler &scheduler) const
     //  barrier is the entry of the table's largest key, the chip-wide barrier
     if ((chip_width_in_tiles > 0UL) && (mapped_chips > 1UL))
     {
-        if (ts_sync_delay_table.values.empty())
-        {
-            throw std::runtime_error("Table is empty");
-        }
         scheduler.timestep_sync_delay =
-                ts_sync_delay_table.values.rbegin()->second;
+                ts_sync_delay_table.get(std::numeric_limits<size_t>::max());
     }
     else
     {
