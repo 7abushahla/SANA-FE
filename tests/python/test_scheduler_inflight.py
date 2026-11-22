@@ -6,6 +6,8 @@ and removes each one once the time of the message being scheduled reaches its re
 timestamp. The pins below fix the complete output of networks that stress this bookkeeping,
 the modeled time included. They were recorded on the build of commit 0594785, before the
 bookkeeping visited only the messages that leave, and every later build must reproduce them.
+The two pins of messages blocked on links that buffer no message were recorded on the build of
+commit af3afea and reproduced on the build of commit 0594785.
 
 The last tests show that a run does not read the network description after ``chip.load``. A
 caller may delete it to free its memory and obtains the same output.
@@ -28,6 +30,8 @@ SPREAD_SIMPLE_DIGEST = "1c90320b5e5ad0b2f45a93fd4d399fbdaac48395c69fef3a074b60a9
 BURST_DIGEST = "0725091507ad9324cc37cb4d0418b07557af9b0fc53074207dab2cf35800ca6f"
 BURST_FREE_RECEIVE_DIGEST = "bf87d8c1871ee20cce705d095e3869337d93fb1320249b152ec9bc5ef16f7229"
 OUT_OF_ORDER_DIGEST = "03be2550975cf26d7607205779de6da017071da4e72295907d2b5942fb01b66f"
+BURST_BLOCKED_DIGEST = "7d385a93b1a98f1327459c82279795e5e2353b7905488bad8d87fdaa9e74f1ed"
+UNEVEN_BURST_BLOCKED_DIGEST = "12f93707501f54d80c7d356eb371aa6ab2ec0a28df4e785eb0ddae2acbdb1c31"
 
 
 def run_simple(chip, steps):
@@ -135,6 +139,8 @@ def test_a_network_spread_over_all_tiles_is_unchanged_bit_for_bit():
     assert len({m["dest_tile_id"] for step in messages for m in step}) == 32
     assert max(most_in_flight(step) for step in messages) >= 200
     assert max(most_in_flight(step, core) for step in messages for core in range(128)) >= 20
+    # Some routes hold more messages than their links buffer, so those messages are blocked.
+    assert any(m["blocking_delay"] > 0 for step in messages for m in step)
     assert digest_of(full_payload(out)) == SPREAD_DETAILED_DIGEST
 
 
@@ -184,6 +190,36 @@ def test_messages_received_at_the_same_instant_are_unchanged_bit_for_bit():
                 for step in real_messages(out) for m in step]
     assert len(received) > len(set(received))
     assert digest_of(full_payload(out)) == BURST_FREE_RECEIVE_DIGEST
+
+
+def blocked_run(edges_of):
+    """The burst network on a copy of the candidate whose links buffer no message, with the
+    edges that ``edges_of`` keeps. A route then holds no message without blocking, so every
+    message sent while messages are in flight on its route is blocked by the summed density
+    of those links times the mean receive delay of the messages in flight."""
+    arch = candidate_with([("link_buffer_size: 16", "link_buffer_size: 0")])
+    groups, edges, steps = burst_network()
+    chip, _ = make_chip(groups, edges_of(edges), arch=arch)
+    out = run(chip, steps)
+    return out, [m for step in real_messages(out) for m in step]
+
+
+def test_messages_blocked_on_links_that_buffer_nothing_are_unchanged_bit_for_bit():
+    """The per-link densities and the mean receive delay of the messages in flight enter the
+    blocking delay of most messages, and through it every later timestamp."""
+    out, messages = blocked_run(lambda edges: edges)
+    assert sum(m["blocking_delay"] > 0 for m in messages) > len(messages) // 2
+    assert digest_of(full_payload(out)) == BURST_BLOCKED_DIGEST
+
+
+def test_blocked_messages_with_unequal_receive_delays_are_unchanged_bit_for_bit():
+    """Source i reaches only the first 1 + i % 4 neurons of its destination core, so the
+    messages in flight take four different receive delays and their mean depends on exactly
+    which messages are in flight when a message is blocked."""
+    out, messages = blocked_run(lambda edges: [e for e in edges if e[3] <= e[1] % 4])
+    assert len({m["processing_delay"] for m in messages}) == 4
+    assert sum(m["blocking_delay"] > 0 for m in messages) > len(messages) // 2
+    assert digest_of(full_payload(out)) == UNEVEN_BURST_BLOCKED_DIGEST
 
 
 def near_and_far_network():
