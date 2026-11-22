@@ -357,10 +357,13 @@ def test_a_route_over_two_boundaries_pays_two_crossings_and_the_opposite_link_is
 
 def test_a_contended_westward_link_serves_messages_in_handling_order():
     """Sources on chip 1 (tile 36) and chip 2 (tile 64) of three chips send with equal send times
-    to two cores of tile 28 on chip 0. The message from chip 2 is handled first. It holds boundary
-    1 west and then boundary 0 west. The message from chip 1 waits behind it at boundary 0 west
-    and leaves that link one crossing after it, although the link is idle during the first
-    crossing. A link serves messages in handling order and does not use idle gaps."""
+    to two cores of tile 28 on chip 0. The scheduler's queue orders messages by send time alone,
+    so it takes these two in an unspecified order. If the message from chip 2 is handled first, it
+    holds boundary 1 west and then boundary 0 west. The message from chip 1 then waits behind it
+    at boundary 0 west and leaves that link one crossing after it, although the link is idle
+    during the first crossing. The delays are 2 and 3 crossings. If the message from chip 1 is
+    handled first, neither waits and the delays are 2 crossings and 1. A link serves messages in
+    handling order and does not use idle gaps."""
     groups = [("input", "loihi_if_gated", [DRIVEN, DRIVEN], [(36, 0), (64, 0)]),
               ("layer_0", "loihi_if_gated", [dict(DST), dict(DST)], [(28, 0), (28, 1)])]
     edges = [("input", 0, "layer_0", 0, 1), ("input", 1, "layer_0", 1, 1)]
@@ -371,8 +374,9 @@ def test_a_contended_westward_link_serves_messages_in_handling_order():
         assert len(sends) == 2 and sends[0] == sends[1]
     from_2 = msg(link, 64, 28)["received_timestamp"] - msg(flat, 64, 28)["received_timestamp"]
     from_1 = msg(link, 36, 28)["received_timestamp"] - msg(flat, 36, 28)["received_timestamp"]
-    assert from_2 == pytest.approx(2 * c(30.0), rel=1e-9)
-    assert from_1 == pytest.approx(3 * c(30.0), rel=1e-9)
+    chip_2_first = pytest.approx((2 * c(30.0), 3 * c(30.0)), rel=1e-9)
+    chip_1_first = pytest.approx((2 * c(30.0), c(30.0)), rel=1e-9)
+    assert (from_2, from_1) == chip_2_first or (from_2, from_1) == chip_1_first
 
 
 def test_a_network_inside_one_chip_runs_as_on_the_flat_mesh_at_a_factor_of_30():

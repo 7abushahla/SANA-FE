@@ -74,7 +74,7 @@ Synaptic memory read (SynMem read), ``synmem_reads`` and ``synmem_access_histogr
     ceil(entries / weights_per_read), and a core's reads are the sum over its
     accesses. This is ``analyze_binary_chain`` lines 203 and 204 (one access per
     message, entries the whole stored row, zero weights included) and
-    ``max_affine_runtime`` lines 293 to 295 (the ceiling per access). The two
+    ``max_affine_runtime`` lines 299 to 301 (the ceiling per access). The two
     implementations differ in two ways. (i) ``analyze_binary_chain`` counts
     stored entries including zeros, ``step_counts`` line 90 counts the emitted
     synapses. (ii) ``analyze_binary_chain`` applies the packing to every access,

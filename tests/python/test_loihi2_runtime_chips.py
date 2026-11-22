@@ -66,6 +66,16 @@ def test_boundary_messages_are_counted_per_link_and_direction():
     assert step["maxima"]["boundary_messages"] == 1
 
 
+@pytest.mark.parametrize("chip_width", [0, True, 3])
+def test_a_chip_width_that_does_not_divide_the_width_is_refused(chip_width):
+    m = manifest(sizes=(1, 1), places=((28, 0), (32, 0)), weights=(((1,),),))
+    m["architecture_profile"]["topology"] = {"width": 16, "height": 4, "chip_width": chip_width}
+    m["updates"] = 1
+    trace = result([[message(0, 0, 28, 32, 1)]], [[event(0)]], updated=[2])
+    with pytest.raises(ValueError, match="chip_width"):
+        analyze_binary_chain(m, trace, packet_bits=32)
+
+
 def test_the_boundary_term_is_the_busiest_link_times_the_crossing_time():
     result_, man = chain(2, 32, 30.0)
     est = max_affine_runtime(analyze_binary_chain(man, result_, packet_bits=32),
@@ -81,9 +91,12 @@ def test_the_bound_is_below_the_simulated_step_and_close_where_the_boundary_bind
         n_chips, dst_tile, factor):
     result_, man = chain(n_chips, dst_tile, factor)
     arch = load_loihi2_multichip(n_chips, factor)
-    step = max_affine_runtime(analyze_binary_chain(man, result_, packet_bits=32),
-                              replace(TINY, boundary_crossing_seconds=crossing_seconds(factor))
-                              )["steps"][0]
+    work = analyze_binary_chain(man, result_, packet_bits=32)
+    # Every message crosses every boundary of its route, so each boundary carries all 32.
+    assert work["steps"][0]["boundaries"] == [
+        {"boundary": b, "direction": "east", "messages": 32} for b in range(n_chips - 1)]
+    step = max_affine_runtime(work, replace(TINY, boundary_crossing_seconds=crossing_seconds(
+        factor)))["steps"][0]
     bound = step["lower_bound_seconds"]
     simulated = result_["perf_trace"]["sim_time"][0] - barrier_seconds(arch, 2, 2)
     assert bound <= simulated * (1 + 1e-12)  # the estimate is a lower bound

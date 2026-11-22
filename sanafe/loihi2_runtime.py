@@ -283,7 +283,13 @@ def max_affine_runtime(workload, rates):
     of the step's maxima, 0 when absent) times the crossing time. This term is
     not in Eq. 1, which models one chip. The crossing time is an assumption on
     the band of ``loihi2_chips.CROSSING_FACTOR_BAND``, for which no source
-    gives a value. Without it the estimate is unchanged.
+    gives a value. It is the time of one message at the 32-bit width on which
+    that band rests, and it is not rescaled with the workload's packet width,
+    either in ``analyze_binary_chain`` or in ``rescale_binary_packet_bits``.
+    For a packet wider than 32 bits the boundary term understates the
+    crossing cost and stays a lower bound. For a narrower packet it can
+    overstate that cost. Without ``rates.boundary_crossing_seconds`` the
+    estimate is unchanged.
     """
     if not isinstance(rates, RuntimeRates):
         raise ValueError('rates must be an explicit RuntimeRates instance')
