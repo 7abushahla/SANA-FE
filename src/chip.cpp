@@ -164,13 +164,250 @@ sanafe::SpikingChip::~SpikingChip()
 
 void sanafe::SpikingChip::load(const SpikingNetwork &net, const bool overwrite)
 {
+    if (!overwrite && (bulk_load_state != BulkLoadState::none))
+    {
+        // map_axons would run a second time over the bulk connections.
+        throw std::runtime_error("load without overwrite cannot add to a chip "
+                                 "loaded in bulk by load_neurons. Load with "
+                                 "overwrite to replace the bulk load.");
+    }
     if (overwrite)
     {
         clear_hw();
+        // A load replaces any bulk load, whether open, finished or failed.
+        bulk_load_state = BulkLoadState::none;
     }
     map_neurons(net);
     map_connections(net);
     record_hw_in_use();
+}
+
+void sanafe::SpikingChip::load_neurons(const SpikingNetwork &net)
+{
+    // The connections of a bulk load come from connect_bulk alone, so that one
+    //  walk in finish_load assigns every synapse address and builds every
+    //  axon. A refused network leaves the chip as it was.
+    for (const auto &[name, group] : net.groups)
+    {
+        for (const Neuron &neuron : group.neurons)
+        {
+            if (!neuron.edges_out.empty())
+            {
+                throw std::invalid_argument("load_neurons takes a network that "
+                                            "holds no connection, but " +
+                        name + "[" + std::to_string(neuron.offset) +
+                        "] has outgoing connections. Load that network with "
+                        "load, or make its connections with connect_bulk.");
+            }
+        }
+    }
+
+    // An error while the chip is cleared or the neurons are mapped leaves a
+    //  partial mapping, so the chip stays in the failed state until both end.
+    bulk_load_state = BulkLoadState::failed;
+    clear_hw();
+    map_neurons(net);
+    bulk_load_state = BulkLoadState::open;
+}
+
+void sanafe::SpikingChip::check_bulk_load_open(const std::string &call) const
+{
+    switch (bulk_load_state)
+    {
+    case BulkLoadState::open:
+        return;
+    case BulkLoadState::none:
+        throw std::runtime_error(call +
+                " needs an open bulk load. Call load_neurons first.");
+    case BulkLoadState::finished:
+        throw std::runtime_error(call +
+                " cannot follow finish_load. Call load_neurons to start a new "
+                "bulk load.");
+    case BulkLoadState::failed:
+        throw std::runtime_error(call +
+                " is refused because the bulk load stopped on an error and the "
+                "chip holds a partial mapping. Call load_neurons or load to "
+                "load a network again.");
+    }
+}
+
+void sanafe::SpikingChip::check_ready_to_run() const
+{
+    if (bulk_load_state == BulkLoadState::open)
+    {
+        throw std::runtime_error("A bulk load is open. Call finish_load before "
+                                 "running the chip.");
+    }
+    if (bulk_load_state == BulkLoadState::failed)
+    {
+        throw std::runtime_error("The bulk load stopped on an error and the "
+                                 "chip holds a partial mapping. Call "
+                                 "load_neurons or load to load a network "
+                                 "again.");
+    }
+}
+
+std::vector<std::reference_wrapper<sanafe::MappedNeuron>> &
+sanafe::SpikingChip::loaded_group(const NeuronGroup &group)
+{
+    const auto found = mapped_neuron_groups.find(group.name);
+    if (found == mapped_neuron_groups.end())
+    {
+        throw std::invalid_argument("Group '" + group.name +
+                "' is not loaded on this chip. Call load_neurons with the "
+                "network that holds it.");
+    }
+    if (found->second.size() != group.neurons.size())
+    {
+        throw std::invalid_argument("Group '" + group.name + "' has " +
+                std::to_string(group.neurons.size()) +
+                " neurons, but the loaded group of that name has " +
+                std::to_string(found->second.size()) + ".");
+    }
+    return found->second;
+}
+
+size_t sanafe::SpikingChip::connect_bulk(const NeuronGroup &src_group,
+        const NeuronGroup &dst_group, const int64_t *src, const int64_t *dst,
+        const int64_t *weight, const size_t count)
+{
+    check_bulk_load_open("connect_bulk");
+    auto &src_neurons = loaded_group(src_group);
+    auto &dst_neurons = loaded_group(dst_group);
+    const auto src_size = static_cast<int64_t>(src_neurons.size());
+    const auto dst_size = static_cast<int64_t>(dst_neurons.size());
+
+    // Every row is validated before any is appended, so that a refused call
+    //  adds nothing. The synapse unit of each destination neuron is resolved
+    //  once, on its core, from the name the network gives that neuron, as
+    //  get_synapse_hw_name does for load.
+    std::vector<PipelineUnit *> dst_units(dst_neurons.size(), nullptr);
+    std::vector<size_t> new_rows(src_neurons.size(), 0UL);
+    for (size_t row = 0; row < count; ++row)
+    {
+        const int64_t src_index = src[row];
+        const int64_t dst_index = dst[row];
+        if ((src_index < 0) || (src_index >= src_size))
+        {
+            throw std::invalid_argument("Source index " +
+                    std::to_string(src_index) + " at row " +
+                    std::to_string(row) + " is outside group '" +
+                    src_group.name + "' of " + std::to_string(src_size) +
+                    " neurons.");
+        }
+        if ((dst_index < 0) || (dst_index >= dst_size))
+        {
+            throw std::invalid_argument("Destination index " +
+                    std::to_string(dst_index) + " at row " +
+                    std::to_string(row) + " is outside group '" +
+                    dst_group.name + "' of " + std::to_string(dst_size) +
+                    " neurons.");
+        }
+        const int64_t row_weight = weight[row];
+        if ((row_weight < std::numeric_limits<int32_t>::min()) ||
+                (row_weight > std::numeric_limits<int32_t>::max()))
+        {
+            throw std::invalid_argument("Weight " + std::to_string(row_weight) +
+                    " at row " + std::to_string(row) + " from " +
+                    src_group.name + "[" + std::to_string(src_index) +
+                    "] to " + dst_group.name + "[" +
+                    std::to_string(dst_index) +
+                    "] is outside signed 32 bits.");
+        }
+        const auto dst_offset = static_cast<size_t>(dst_index);
+        if (dst_units[dst_offset] == nullptr)
+        {
+            const Neuron &post = dst_group.neurons[dst_offset];
+            const MappedNeuron &mapped_post = dst_neurons[dst_offset];
+            try
+            {
+                dst_units[dst_offset] = mapped_post.core->get_synapse_hw(
+                        post.default_synapse_hw_name);
+            }
+            catch (const HardwareMappingError &error)
+            {
+                throw HardwareMappingError("The destination " +
+                        dst_group.name + "[" + std::to_string(dst_index) +
+                        "] at row " + std::to_string(row) +
+                        " has no matching synapse unit on its core. " +
+                        error.what());
+            }
+        }
+        ++new_rows[static_cast<size_t>(src_index)];
+    }
+
+    // Each source neuron touched is reserved once. Its first allocation is
+    //  exact, and a later one at least doubles its capacity. finish_load
+    //  shrinks what is left over.
+    for (size_t offset = 0; offset < new_rows.size(); ++offset)
+    {
+        const size_t added = new_rows[offset];
+        if (added == 0UL)
+        {
+            continue;
+        }
+        std::vector<MappedConnection> &connections =
+                src_neurons[offset].get().connections_out;
+        const size_t needed = connections.size() + added;
+        if (needed > connections.capacity())
+        {
+            connections.reserve((connections.capacity() == 0UL) ?
+                            needed :
+                            std::max(needed,
+                                    size_t{2} * connections.capacity()));
+        }
+    }
+
+    // Rows join their source neurons in order, after any rows of earlier calls.
+    for (size_t row = 0; row < count; ++row)
+    {
+        const auto src_offset = static_cast<size_t>(src[row]);
+        const auto dst_offset = static_cast<size_t>(dst[row]);
+        MappedConnection &con =
+                src_neurons[src_offset].get().connections_out.emplace_back(
+                        dst_neurons[dst_offset].get(), dst_units[dst_offset]);
+        con.bulk_weight = static_cast<int32_t>(weight[row]);
+    }
+
+    return count;
+}
+
+void sanafe::SpikingChip::finish_load()
+{
+    check_bulk_load_open("finish_load");
+    // An error from here on leaves a partial mapping. A second finish_load
+    //  would then assign synapse addresses twice, so the chip refuses it.
+    bulk_load_state = BulkLoadState::failed;
+
+    // Each connection takes its synapse address, its message pipeline and its
+    //  weight in the walk of map_connections, which visits the groups in name
+    //  order, their neurons in offset order and each neuron's connections in
+    //  order. The weight reaches the units as load forwards it, through one
+    //  map whose forward flags keep their defaults.
+    std::map<std::string, ModelAttribute> weight_map;
+    weight_map["weight"].name = "weight";
+    for (auto &[name, refs] : mapped_neuron_groups)
+    {
+        for (MappedNeuron &pre : refs)
+        {
+            for (MappedConnection &con : pre.connections_out)
+            {
+                con.synapse_hw->add_connection(con, pre.id);
+                con.post_neuron->build_message_pipeline(con.synapse_hw);
+                weight_map.at("weight").value =
+                        static_cast<int>(con.bulk_weight);
+                con.set_attributes(weight_map);
+            }
+            if (pre.connections_out.capacity() > pre.connections_out.size())
+            {
+                pre.connections_out.shrink_to_fit();
+            }
+        }
+    }
+    // The axons are built once, after the last connection, in the walk of load.
+    map_axons();
+    record_hw_in_use();
+    bulk_load_state = BulkLoadState::finished;
 }
 
 void sanafe::SpikingChip::record_hw_in_use()
@@ -588,6 +825,7 @@ sanafe::RunData sanafe::SpikingChip::sim(const long int timesteps,
         const TimingModel timing_model, const int scheduler_thread_count,
         const TraceFlags trace_flags, const std::string &output_dir)
 {
+    check_ready_to_run();
     check_timing_model(timing_model);
     RunData rd(total_timesteps + 1);
     rd.timesteps_executed += timesteps;

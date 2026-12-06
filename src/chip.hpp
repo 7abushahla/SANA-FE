@@ -80,6 +80,15 @@ public:
     RunData sim(long int timesteps = 1, TimingModel timing_model = timing_model_detailed, int scheduler_thread_count = 1, TraceFlags trace_flags = TraceFlags(), const std::string &output_dir = "");
     void step(Scheduler &scheduler);
     void load(const SpikingNetwork &net, bool overwrite = true);
+    // The bulk load maps the neurons of a network that holds no connection,
+    //  appends connections from integer arrays straight to the mapped source
+    //  neurons, and finishes by assigning synapse addresses and building axons
+    //  in the walk of load. No connection object is made on the network side.
+    void load_neurons(const SpikingNetwork &net);
+    size_t connect_bulk(const NeuronGroup &src_group, const NeuronGroup &dst_group, const int64_t *src, const int64_t *dst, const int64_t *weight, size_t count);
+    void finish_load();
+    // Refuses a run while a bulk load is open or after one failed.
+    void check_ready_to_run() const;
     void reset();
     void flush_timestep_data(RunData &rd, Scheduler &scheduler);
     void retire_timestep(const Timestep &ts);
@@ -142,7 +151,20 @@ private:
         TimePoint scheduler_end_tm{TimePoint::min()};
     };
 
+    // The state of the bulk load. A chip that load_neurons has not touched,
+    //  or that load has loaded since, is in none. The failed state follows an
+    //  error inside load_neurons or finish_load and leaves a partial mapping,
+    //  which only load_neurons or load clears.
+    enum class BulkLoadState : uint8_t
+    {
+        none,
+        open,
+        finished,
+        failed,
+    };
+
     std::shared_ptr<BookSimConfig> booksim_config;
+    BulkLoadState bulk_load_state{BulkLoadState::none};
     std::atomic<long int> total_messages_sent{0L};
     size_t total_neurons_mapped{0UL};
     long int total_neurons_updated{0L};
@@ -179,6 +201,8 @@ private:
     void map_neurons(const SpikingNetwork &net);
     void map_connections(const SpikingNetwork &net);
     static std::string get_synapse_hw_name(const SpikingNetwork &net, const Connection &con);
+    void check_bulk_load_open(const std::string &call) const;
+    std::vector<std::reference_wrapper<MappedNeuron>> &loaded_group(const NeuronGroup &group);
     void record_hw_in_use();
     void map_axons();
     void track_mapped_neurons();

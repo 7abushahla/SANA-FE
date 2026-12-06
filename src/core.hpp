@@ -105,13 +105,16 @@ public:
     PipelineUnit &create_pipeline_unit(const PipelineUnitConfiguration &config);
     AxonOutUnit &create_axon_out(const AxonOutConfiguration &config);
     void update_hw_in_use();
+    // The synapse unit of this core with the given name, or the first one for
+    //  an empty name. The bulk load resolves the unit of each destination
+    //  neuron with it.
+    PipelineUnit *get_synapse_hw(const std::string &synapse_hw_name);
     [[nodiscard]] size_t get_id() const { return id; }
     [[nodiscard]] size_t get_offset() const { return offset; }
     [[nodiscard]] std::string info() const noexcept;
 
 private:
     PipelineUnit *get_hw(const std::string &hw_name, bool is_synapse, bool is_dendrite, bool is_soma);
-    PipelineUnit *get_synapse_hw(const std::string &synapse_hw_name);
     PipelineUnit *get_dendrite_hw(const std::string &dendrite_hw_name);
     PipelineUnit *get_soma_hw(const std::string &soma_hw_name);
     static std::string print_hw_not_found(const std::string &hw_name, const std::vector<std::string> &hw_candidates, const bool is_synapse, const bool is_dendrite, const bool is_soma);

@@ -282,6 +282,117 @@ Raises:
         architecture, or if a model attribute is incompatible with the specified
         hardware. The exception message describes which mapping constraint was
         violated.
+    RuntimeError: If overwrite is False on a chip loaded in bulk by
+        load_neurons, since its axons would be built a second time. A load
+        with overwrite replaces any bulk load, open, finished or failed.
+)pbdoc";
+
+constexpr const char *spiking_chip_load_neurons_doc = R"pbdoc(
+Clear the chip, map the neurons of a network and open a bulk load.
+
+A bulk load is three calls. load_neurons maps the neurons. connect_bulk then
+appends connections from integer arrays straight to the mapped neurons, one
+call per pair of groups, and finish_load assigns the synapse addresses and
+builds the axons. No connection object is made on the network side, so the
+description of a network loaded in bulk holds no connection. Network.save does
+not write the connections of a bulk load, and the edges_out of its neurons are
+empty.
+
+Args:
+    net (Network): A network whose neurons are mapped to cores and which holds
+        no connection.
+
+Raises:
+    ValueError: If the network holds a connection. The message names the first
+        group[offset] with one, in group name order and offset order. The chip
+        is then left as it was.
+    HardwareMappingError: If a neuron cannot be mapped, as load raises it. The
+        chip is then in the failed state, which only load_neurons or load
+        clears.
+)pbdoc";
+
+constexpr const char *spiking_chip_connect_bulk_doc = R"pbdoc(
+Append one connection per row from src_group to dst_group.
+
+Row i connects neuron src[i] of src_group to neuron dst[i] of dst_group with
+the weight weight[i]. Each row appends one connection to its source neuron,
+rows in order and after the rows of earlier calls, so a neuron's connections are
+in the order of the calls, then the order of the rows. Duplicate pairs are
+allowed and give one connection each. The synapse unit of a connection is the
+default synapse unit of its destination neuron, found on that neuron's core.
+
+finish_load assigns the synapse addresses and builds the axons in the walk of
+load, which visits the groups in name order, their neurons in offset order and
+each neuron's connections in order. A network whose connections were made in
+the same order and loaded by load gives the same run, whatever order the calls
+come in.
+
+Every row is validated before any is appended, so a refused call adds nothing.
+
+Args:
+    src_group (NeuronGroup): A group of the network given to load_neurons.
+    dst_group (NeuronGroup): A group of the network given to load_neurons.
+    src (numpy.ndarray): Offsets of the source neurons in src_group.
+    dst (numpy.ndarray): Offsets of the destination neurons in dst_group.
+    weight (numpy.ndarray): Signed weights inside 32 bits. The synapse unit
+        checks its own range in finish_load.
+
+    The three arrays are one-dimensional and of equal length. They hold signed
+    integers of any width or unsigned integers of at most 32 bits, and each is
+    copied to contiguous int64 only when it is not already so.
+
+Returns:
+    int: The number of rows added.
+
+Raises:
+    TypeError: If an array holds floating, boolean or 64-bit unsigned values.
+    ValueError: If an array is not one-dimensional, the lengths differ, a group
+        is not loaded or differs in size from the loaded group of its name, an
+        index is outside its group, or a weight is outside signed 32 bits. The
+        message names the group, the index and the row.
+    HardwareMappingError: If the core of a destination neuron lacks its
+        synapse unit, as load raises it.
+    RuntimeError: If no bulk load is open, after finish_load, or in the failed
+        state. The message names load_neurons.
+)pbdoc";
+
+constexpr const char *spiking_chip_finish_load_doc = R"pbdoc(
+Assign the synapse addresses, build the axons and close the bulk load.
+
+Each connection takes its synapse address, its message pipeline and its weight
+in the walk of load. The axons are then built once, as load builds them, so the
+synapse addresses, the axons and the order within each axon equal those of
+load for a network whose connections were made in the same order.
+
+Raises:
+    ValueError: If a synapse unit refuses a weight, as load raises it (for
+        example a weight outside signed 16 bits). The chip is then in the
+        failed state, in which connect_bulk, finish_load and sim are refused
+        and which only load_neurons or load clears.
+    RuntimeError: If no bulk load is open, after finish_load, or in the failed
+        state. The message names load_neurons.
+)pbdoc";
+
+constexpr const char *spiking_chip_core_count_doc = R"pbdoc(
+The number of cores of the chip, whose global ids run from 0.
+)pbdoc";
+
+constexpr const char *spiking_chip_core_connectivity_doc = R"pbdoc(
+The connectivity of one core, one entry per synapse of each of its input axons
+in order.
+
+Args:
+    core_id (int): The global id of the core.
+
+Returns:
+    dict[str, numpy.ndarray]: int64 arrays of equal length under the keys axon
+        (the index of the input axon), offset (the offset into the core's
+        incoming connections), post (the global id of the post neuron), unit
+        (the index of the synapse unit among the core's units) and address (the
+        synapse address).
+
+Raises:
+    IndexError: If no core of the chip has this id.
 )pbdoc";
 
 constexpr const char *spiking_chip_sim_doc = R"pbdoc(
@@ -310,6 +421,10 @@ Returns:
         - neuron_trace (dict[str, list[list]]): A dictionary of neuron traces, where each entry is a 2D array, i.e., a list of length <timesteps_executed> which elements are a list of per-neuron values (if enabled).
         - perf_trace (dict[str, list]): A dict of H/W performance metrics indexed by statistic name and containing lists of length <timesteps_executed> (if enabled).
         - message_trace (list[list[dict]]): A list of length <timesteps_executed>, where each time-step has a list of dictionaries, one per message (if enabled).
+
+Raises:
+    RuntimeError: While a bulk load is open (the message names finish_load),
+        or after a bulk load failed (the message names load_neurons).
 
 Example:
     >>> results = chip.sim(timesteps=1000, spike_trace=True, perf_trace=True)

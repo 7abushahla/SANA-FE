@@ -7,7 +7,9 @@
 #include <cassert>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
@@ -21,6 +23,7 @@
 #include <pybind11/cast.h>
 #include <pybind11/detail/common.h>
 #include <pybind11/gil.h>
+#include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
 #include <pybind11/pytypes.h>
 #include <pyerrors.h>
@@ -668,6 +671,141 @@ pybind11::dict pydescribe(const sanafe::SpikingChip &chip)
     return d;
 }
 
+using BulkColumn = pybind11::array_t<int64_t,
+        pybind11::array::c_style | pybind11::array::forcecast>;
+
+// One column of a bulk load as contiguous int64 values. Signed integers of any
+//  width and unsigned integers of at most 32 bits are taken, and the array is
+//  copied only when it is not already contiguous int64.
+BulkColumn bulk_column(const pybind11::array &values, const std::string &name)
+{
+    const pybind11::dtype dtype = values.dtype();
+    const bool is_signed = (dtype.kind() == 'i');
+    const bool is_narrow_unsigned =
+            (dtype.kind() == 'u') && (dtype.itemsize() <= 4);
+    if (!is_signed && !is_narrow_unsigned)
+    {
+        throw pybind11::type_error(name +
+                " must hold signed integers or unsigned integers of at most "
+                "32 bits, not " +
+                pybind11::str(dtype).cast<std::string>() + ".");
+    }
+    if (values.ndim() != 1)
+    {
+        throw pybind11::value_error(name + " must be one-dimensional, not of " +
+                std::to_string(values.ndim()) + " dimensions.");
+    }
+    BulkColumn column = BulkColumn::ensure(values);
+    if (!column)
+    {
+        throw pybind11::type_error(
+                name + " could not be converted to contiguous int64 values.");
+    }
+    return column;
+}
+
+size_t pyconnect_bulk(sanafe::SpikingChip &self,
+        const sanafe::NeuronGroup &src_group,
+        const sanafe::NeuronGroup &dst_group, const pybind11::array &src,
+        const pybind11::array &dst, const pybind11::array &weight)
+{
+    const BulkColumn src_values = bulk_column(src, "src");
+    const BulkColumn dst_values = bulk_column(dst, "dst");
+    const BulkColumn weight_values = bulk_column(weight, "weight");
+    const pybind11::ssize_t count = src_values.shape(0);
+    if ((dst_values.shape(0) != count) || (weight_values.shape(0) != count))
+    {
+        throw pybind11::value_error(
+                "src, dst and weight must have equal lengths, not " +
+                std::to_string(count) + ", " +
+                std::to_string(dst_values.shape(0)) + " and " +
+                std::to_string(weight_values.shape(0)) + ".");
+    }
+    return self.connect_bulk(src_group, dst_group, src_values.data(),
+            dst_values.data(), weight_values.data(),
+            static_cast<size_t>(count));
+}
+
+// The connectivity of one core, one entry per synapse of each of its input
+//  axons in order. Each entry gives the axon, the offset into the core's
+//  incoming connections, the global id of the post neuron, the index of the
+//  synapse unit in the core's units and the synapse address.
+pybind11::dict pycore_connectivity(
+        const sanafe::SpikingChip &self, const size_t core_id)
+{
+    const sanafe::Core *found = nullptr;
+    for (const sanafe::Tile &tile : self.tiles)
+    {
+        for (const sanafe::Core &core : tile.cores)
+        {
+            if (core.id == core_id)
+            {
+                found = &core;
+            }
+        }
+    }
+    if (found == nullptr)
+    {
+        throw pybind11::index_error("Core " + std::to_string(core_id) +
+                " is not on this chip of " + std::to_string(self.core_count) +
+                " cores.");
+    }
+    const sanafe::Core &core = *found;
+
+    size_t entries = 0UL;
+    for (const sanafe::AxonInModel &axon : core.axons_in)
+    {
+        entries += axon.synapse_addresses.size();
+    }
+    const auto length = static_cast<pybind11::ssize_t>(entries);
+    pybind11::array_t<int64_t> axons(length);
+    pybind11::array_t<int64_t> offsets(length);
+    pybind11::array_t<int64_t> posts(length);
+    pybind11::array_t<int64_t> units(length);
+    pybind11::array_t<int64_t> addresses(length);
+    int64_t *axon_data = axons.mutable_data();
+    int64_t *offset_data = offsets.mutable_data();
+    int64_t *post_data = posts.mutable_data();
+    int64_t *unit_data = units.mutable_data();
+    int64_t *address_data = addresses.mutable_data();
+
+    size_t entry = 0UL;
+    for (size_t axon = 0UL; axon < core.axons_in.size(); ++axon)
+    {
+        for (const size_t offset : core.axons_in[axon].synapse_addresses)
+        {
+            const sanafe::MappedConnection &con = *core.connections_in.at(offset);
+            const auto unit = std::find_if(core.pipeline_hw.begin(),
+                    core.pipeline_hw.end(),
+                    [&con](const std::shared_ptr<sanafe::PipelineUnit> &hw) {
+                        return hw.get() == con.synapse_hw;
+                    });
+            if (unit == core.pipeline_hw.end())
+            {
+                throw std::logic_error("A connection into core " +
+                        std::to_string(core_id) +
+                        " holds a synapse unit of another core");
+            }
+            axon_data[entry] = static_cast<int64_t>(axon);
+            offset_data[entry] = static_cast<int64_t>(offset);
+            post_data[entry] = static_cast<int64_t>(con.post_neuron->id);
+            unit_data[entry] = static_cast<int64_t>(
+                    std::distance(core.pipeline_hw.begin(), unit));
+            address_data[entry] =
+                    static_cast<int64_t>(con.mapped_synapse_hw_address);
+            ++entry;
+        }
+    }
+
+    pybind11::dict connectivity;
+    connectivity["axon"] = axons;
+    connectivity["offset"] = offsets;
+    connectivity["post"] = posts;
+    connectivity["unit"] = units;
+    connectivity["address"] = addresses;
+    return connectivity;
+}
+
 pybind11::dict pysim(sanafe::SpikingChip *self, const long int timesteps,
         const std::string &timing_model_str, const int processing_threads,
         const int scheduler_threads, pybind11::object spike_trace,
@@ -675,6 +813,8 @@ pybind11::dict pysim(sanafe::SpikingChip *self, const long int timesteps,
         pybind11::object perf_trace, pybind11::object message_trace,
         const bool write_trace_headers)
 {
+    // Refused before any trace is opened or any step runs.
+    self->check_ready_to_run();
     sanafe::TimingModel timing_model{sanafe::timing_model_detailed};
     timing_model = sanafe::parse_timing_model(timing_model_str);
     self->check_timing_model(timing_model);
@@ -1522,6 +1662,21 @@ PYBIND11_MODULE(sanafecpp, m)
             .def("load", &sanafe::SpikingChip::load,
                     docstrings::spiking_chip_load_doc, pybind11::arg("net"),
                     pybind11::arg("overwrite") = true)
+            .def("load_neurons", &sanafe::SpikingChip::load_neurons,
+                    docstrings::spiking_chip_load_neurons_doc,
+                    pybind11::arg("net"))
+            .def("connect_bulk", &pyconnect_bulk,
+                    docstrings::spiking_chip_connect_bulk_doc,
+                    pybind11::arg("src_group"), pybind11::arg("dst_group"),
+                    pybind11::arg("src"), pybind11::arg("dst"),
+                    pybind11::arg("weight"))
+            .def("finish_load", &sanafe::SpikingChip::finish_load,
+                    docstrings::spiking_chip_finish_load_doc)
+            .def_readonly("core_count", &sanafe::SpikingChip::core_count,
+                    docstrings::spiking_chip_core_count_doc)
+            .def("core_connectivity", &pycore_connectivity,
+                    docstrings::spiking_chip_core_connectivity_doc,
+                    pybind11::arg("core_id"))
             .def("sim", &pysim, docstrings::spiking_chip_sim_doc,
                     pybind11::arg("timesteps") = 1,
                     pybind11::arg("timing_model") = "detailed",
