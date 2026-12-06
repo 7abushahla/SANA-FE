@@ -1634,6 +1634,10 @@ PYBIND11_MODULE(sanafecpp, m)
             .def_readonly("offset", &sanafe::MappedNeuron::offset)
             .def_readonly("log_spikes", &sanafe::MappedNeuron::log_spikes)
             .def_readonly("log_potential", &sanafe::MappedNeuron::log_potential)
+            .def_readonly("check_for_synapse_updates_every_timestep",
+                    &sanafe::MappedNeuron::
+                            check_for_synapse_updates_every_timestep,
+                    docstrings::mapped_neuron_check_for_synapse_updates_doc)
             .def_property_readonly("tile_id",
                     [](const sanafe::MappedNeuron &self) {
                         return mapped_core(self).parent_tile_id;

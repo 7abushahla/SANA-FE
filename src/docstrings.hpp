@@ -203,6 +203,15 @@ Raises:
         hardware.
 )pbdoc";
 
+constexpr const char *mapped_neuron_check_for_synapse_updates_doc = R"pbdoc(
+Whether a connection into this neuron goes through a synapse unit that updates
+at every time step (read-only).
+
+The load sets it on the post neuron of each connection when the connection is
+mapped, and the forced updates of each step read it on the neuron whose outgoing
+connections they walk.
+)pbdoc";
+
 // Architecture class
 constexpr const char *architecture_doc = R"pbdoc(
 Hardware architecture specification defining tiles, cores, and NoC topology.

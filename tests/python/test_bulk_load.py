@@ -192,7 +192,10 @@ def crossed_network():
     ``z_mid`` again and ``z_mid`` to ``b_out``. The rows of the sources interleave within each
     call. The pair (``a_in`` 1, ``z_mid`` 2) appears twice in the first call, and the pair
     (``a_in`` 0, ``z_mid`` 0) appears in the first and the third. The two rows of each pair
-    carry two weights."""
+    carry two weights. ``a_in`` 0 reaches core 1 of tile 3 from each of its three calls, through
+    ``z_mid`` 3, ``b_out`` 1 and ``z_mid`` 2, so the order of its calls shows in the order within
+    its axon to that core. A load that merged the two calls from ``a_in`` to ``z_mid`` would
+    put ``z_mid`` 2 before ``b_out`` 1 there."""
     steps = 6
     rng = np.random.default_rng(20261207)
     values = rng.integers(1, 4, (6, steps))
@@ -209,7 +212,7 @@ def crossed_network():
     rows += [("a_in", i, "z_mid", (2 * i + 3) % 8) for i in range(6)]
     rows += [("a_in", 1, "z_mid", 2)]
     rows += [("a_in", i, "b_out", (2 * i + 1) % 8) for i in range(6)]
-    rows += [("a_in", 0, "z_mid", 0)]
+    rows += [("a_in", 0, "z_mid", 0), ("a_in", 0, "z_mid", 2)]
     rows += [("a_in", i, "z_mid", (2 * i + 5) % 8) for i in range(6)]
     rows += [("z_mid", j, "b_out", (j + k) % 8) for j in range(8) for k in (0, 2, 4)]
     edges = []
@@ -233,8 +236,14 @@ def test_the_crossed_network_equals_the_existing_path():
     runs = runs_of(edges)
     assert [(s, d) for s, d, *_ in runs] == [("a_in", "z_mid"), ("a_in", "b_out"),
                                             ("a_in", "z_mid"), ("z_mid", "b_out")]
-    # Source a_in 0 has rows in each of its three calls.
+    # Source a_in 0 has rows in each of its three calls, and reaches one core from all three.
     assert all(0 in run_rows[2] for run_rows in runs[:3])
+    calls_to_core = {}
+    for index, (s, d, src, dst, _) in enumerate(runs):
+        for i, j in zip(src, dst):
+            calls_to_core.setdefault((s, int(i), core_of[(d, int(j))]), set()).add(index)
+    assert calls_to_core[("a_in", 0, (3, 1))] == {0, 1, 2}
+    assert core_of[("z_mid", 3)] == core_of[("b_out", 1)] == core_of[("z_mid", 2)] == (3, 1)
     pairs = Counter(edge[:4] for edge in edges)
     duplicated = {pair for pair, count in pairs.items() if count > 1}
     assert duplicated == {("a_in", 0, "z_mid", 0), ("a_in", 1, "z_mid", 2)}
@@ -501,21 +510,37 @@ def test_a_weight_outside_16_bits_is_refused_as_load_refuses_it():
 SYNAPSE_MODEL = "                model: current_based_int"
 
 
+def forced_update_flags(chip):
+    """The flag of forced synapse updates of every mapped neuron, by (group, offset)."""
+    return {(name, neuron.offset): neuron.check_for_synapse_updates_every_timestep
+            for name, neurons in chip.mapped_neuron_groups.items() for neuron in neurons}
+
+
 def test_forced_synapse_updates_equal_on_both_paths():
-    arch = candidate_with([(SYNAPSE_MODEL,
-                            SYNAPSE_MODEL + "\n                update_every_timestep: true")])
+    forced_arch = candidate_with([(SYNAPSE_MODEL,
+                                   SYNAPSE_MODEL + "\n                update_every_timestep: true")])
     # Only the synapse unit is forced. Its update reports no energy and no latency, so the run
-    # shows the forced loop over each neuron's connections only by running without error.
-    forced = {unit.name: unit.model_info.update_every_timestep
-              for unit in arch.tiles[0].cores[0].pipeline_hw}
-    assert forced["loihi_dense_synapse"]
-    assert sum(forced.values()) == 1
+    # cannot show whether the flag reached the neurons of a bulk load. The flag of every neuron
+    # is compared instead, on the forced architecture and on the candidate.
+    units = {unit.name: unit.model_info.update_every_timestep
+             for unit in forced_arch.tiles[0].cores[0].pipeline_hw}
+    assert units["loihi_dense_synapse"]
+    assert sum(units.values()) == 1
     groups, edges = binary_parts()
-    digests = []
-    for maker in (make_chip, make_chip_bulk):
-        chip, _ = maker(groups, edges, arch=arch)
-        digests.append(payload_digest(chip))
-    assert digests[0] == digests[1]
+    # The flag is set on the post neuron of each connection through the forced unit.
+    post_neurons = {("layer_0", i) for i in range(3)} | {("layer_1", i) for i in range(2)}
+    for arch, forced in ((forced_arch, True), (load_loihi2_candidate(), False)):
+        flags = []
+        digests = []
+        for maker in (make_chip, make_chip_bulk):
+            chip, _ = maker(groups, edges, arch=arch)
+            flags.append(forced_update_flags(chip))
+            digests.append(payload_digest(chip))
+        assert len(flags[0]) == 9
+        assert flags[0] == flags[1]
+        assert {key for key, flag in flags[0].items() if flag} == (post_neurons if forced
+                                                                    else set())
+        assert digests[0] == digests[1]
 
 
 def bulk_chip_and_description(groups, edges):
