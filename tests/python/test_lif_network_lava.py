@@ -17,9 +17,13 @@ import pytest
 
 from sanafe.loihi2 import load_loihi2_candidate
 from sanafe.netx import NetxLayer, NetxNetwork, read_netx
-from sanafe.lif_network import (conv_synapses, core_order, lava_run, netx_to_sanafe,
-                                sanafe_run, slice_sizes)
+import sanafe
+from sanafe.bulk import load as bulk_load
+from sanafe.digest import connectivity_digest
+from sanafe.lif_network import (conv_synapses, core_order, lava_run, lif_connections,
+                                netx_to_sanafe, sanafe_run, slice_sizes)
 
+from test_graded_messages import digest_of, full_payload, run
 from thesis_tree import FETCH, LAVA_DL_SRC
 
 pytestmark = pytest.mark.thesis
@@ -191,6 +195,51 @@ def test_a_two_convolutions_and_dense(tmp_path):
     sim, _ = _sanafe(network, bias, _cores(network, 1))
     _assert_equal_runs(lava, sim, _sizes(network))
     _assert_nonvacuous(lava, spiking=range(4))
+
+
+def _edge_counts(net):
+    return [len(neuron.edges_out) for group in net.groups.values() for neuron in group]
+
+
+def test_a_network_loaded_in_bulk_equals_the_connected_network(tmp_path):
+    network = _read(net_a(tmp_path / "bulk.net"))
+    bias = _input_bias(network)
+    cores = _cores(network, 1)
+    arch = load_loihi2_candidate()
+    connected, manifest = netx_to_sanafe(network, bias, arch, cores)
+    existing = sanafe.SpikingChip(arch)
+    existing.load(connected)
+    bare, bare_manifest = netx_to_sanafe(network, bias, arch, cores, connect=False)
+    assert bare_manifest == manifest
+    names = manifest["group_names"]
+    bulk = sanafe.SpikingChip(arch)
+    rows = bulk_load(bulk, bare, [(bare.groups[names[s]], bare.groups[names[d]], src, dst, weight)
+                                  for s, d, src, dst, weight in lif_connections(network)])
+    assert rows == sum(manifest_row["synapses_emitted"] for manifest_row in manifest["connections"])
+    assert connectivity_digest(bulk) == connectivity_digest(existing)
+    assert digest_of(full_payload(run(bulk, STEPS))) == digest_of(full_payload(run(existing, STEPS)))
+
+
+def test_without_connections_the_network_has_no_edges(tmp_path):
+    network = _read(net_a(tmp_path / "bare.net"))
+    arch = load_loihi2_candidate()
+    bare, _ = netx_to_sanafe(network, _input_bias(network), arch, _cores(network, 1),
+                             connect=False)
+    connected, _ = netx_to_sanafe(network, _input_bias(network), arch, _cores(network, 1))
+    assert sum(_edge_counts(bare)) == 0
+    assert sum(_edge_counts(connected)) > 0
+
+
+def test_lif_connections_count_the_connected_edges(tmp_path):
+    network = _read(net_a(tmp_path / "count.net"))
+    arch = load_loihi2_candidate()
+    connected, manifest = netx_to_sanafe(network, _input_bias(network), arch,
+                                         _cores(network, 1))
+    rows = lif_connections(network)
+    assert [(s, d) for s, d, *_ in rows] == [(r["src"], r["dst"]) for r in manifest["connections"]]
+    for _, _, src, dst, weight in rows:
+        assert src.shape == dst.shape == weight.shape
+    assert sum(src.size for _, _, src, _, _ in rows) == sum(_edge_counts(connected))
 
 
 def test_b_dense_with_negative_exponent(tmp_path):

@@ -456,8 +456,31 @@ def _group_name(k):
     return f"layer_{k:02d}"
 
 
+def _layer_connections(entries):
+    """The connections of every pair of adjacent layers as ``(src, dst, weight, record)``."""
+    connections = []
+    for k in range(1, len(entries)):
+        src, dst, weight, record = _connection(entries[k - 1], entries[k])
+        record.update(src=k - 1, dst=k)
+        connections.append((np.asarray(src, dtype=np.int64), np.asarray(dst, dtype=np.int64),
+                            np.asarray(weight, dtype=np.int64), record))
+    return connections
+
+
+def lif_connections(network):
+    """Return ``(src_layer, dst_layer, src, dst, weight)`` for each pair of adjacent layers.
+
+    The arrays are one-dimensional ``int64`` arrays with one row per synapse, in the order in
+    which ``netx_to_sanafe`` connects them, zero weights left out. ``src_layer`` and
+    ``dst_layer`` index the layers with a neuron, whose groups are named ``layer_<index>``.
+    The same refusals as ``netx_to_sanafe`` apply to the weights.
+    """
+    return [(record["src"], record["dst"], src, dst, weight)
+            for src, dst, weight, record in _layer_connections(_neuron_layers(network))]
+
+
 def netx_to_sanafe(network, input_bias, arch, layer_cores, *, order="packed", log=True,
-                   partition=None):
+                   partition=None, connect=True):
     """Return ``(Network, manifest)`` for a netx network on the candidate architecture.
 
     ``input_bias`` is the integer bias mantissa of the input layer for one frame,
@@ -484,15 +507,15 @@ def netx_to_sanafe(network, input_bias, arch, layer_cores, *, order="packed", lo
     before it accepted a partition. A stated partition adds the key
     ``partition`` to the manifest and the key ``order`` to each layer of its
     ``placement``, whose ``start`` and ``stop`` are then positions in that order.
+
+    ``connect`` makes the connections of the network. With ``connect=False`` every other step is
+    the same and the network holds no connection, so that ``sanafe.bulk.load`` can load it with
+    the rows of ``lif_connections``. The manifest is the same either way.
     """
     entries = _neuron_layers(network)
     registers = [_registers_of(entry) for entry in entries]
     biases = [_biases(entry, input_bias) for entry in entries]
-    connections = []
-    for k in range(1, len(entries)):
-        src, dst, weight, record = _connection(entries[k - 1], entries[k])
-        record.update(src=k - 1, dst=k)
-        connections.append((src, dst, weight, record))
+    connections = _layer_connections(entries)
     placement, neuron_orders = _placement(entries, layer_cores, order, partition)
     fingerprint = check_lif_architecture(arch)
     cores = []
@@ -528,7 +551,7 @@ def netx_to_sanafe(network, input_bias, arch, layer_cores, *, order="packed", lo
             for position in range(s["start"], s["stop"]):
                 group[at_position[position]].map_to_core(core)
         groups.append(group)
-    for src, dst, weight, record in connections:
+    for src, dst, weight, record in (connections if connect else ()):
         pre, post = groups[record["src"]], groups[record["dst"]]
         for start in range(0, src.size, _CONNECT_CHUNK):
             stop = start + _CONNECT_CHUNK
