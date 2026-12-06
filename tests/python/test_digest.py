@@ -50,13 +50,13 @@ def test_connectivity_digest_is_none_before_the_binding():
     assert digest.connectivity_digest(Chip()) is None
 
 
-def test_compare_and_cli(tmp_path):
+def test_compare_and_cli(tmp_path, capsys):
     steps = [str(i) for i in range(6)]
     a = {"digest": "d", "step_digests": steps, "steps": 6}
     b = {"digest": "d", "step_digests": list(steps), "steps": 6}
     c = {"digest": "e", "step_digests": steps[:3] + ["x"] + steps[4:], "steps": 6}
-    d = {**a, "connectivity": "p"}
-    e = {**b, "connectivity": "q"}
+    d = {**a, "connectivity_digest": "p"}
+    e = {**b, "connectivity_digest": "q"}
 
     def cli(x, y):
         paths = []
@@ -69,7 +69,22 @@ def test_compare_and_cli(tmp_path):
     assert digest.compare(a, b) == {"equal": True, "first_differing_step": None,
                                     "connectivity_equal": None}
     assert cli(a, b) == 0
+    assert capsys.readouterr().out == "equal True\n"
     assert digest.compare(a, c)["first_differing_step"] == 3
     assert cli(a, c) == 1
+    assert capsys.readouterr().out == "equal False first step 3 connectivity None\n"
     assert digest.compare(d, e)["connectivity_equal"] is False
     assert cli(d, e) == 1
+
+
+def test_compare_reads_the_connectivity_digest_of_an_identity_record(tmp_path):
+    steps = ["a", "b", "c"]
+    x = {"digest": "d", "step_digests": steps, "steps": 3, "connectivity_digest": "p"}
+    y = {"digest": "d", "step_digests": list(steps), "steps": 3, "connectivity_digest": "q"}
+    assert digest.compare(x, y)["connectivity_equal"] is False
+    paths = []
+    for name, record in (("x", x), ("y", y)):
+        path = tmp_path / f"{name}.json"
+        path.write_text(json.dumps(record))
+        paths.append(str(path))
+    assert digest.main(paths) == 1

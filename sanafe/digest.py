@@ -73,11 +73,11 @@ def connectivity_digest(chip):
 
 
 def compare(a, b):
-    """Compare two records of ``run_digest``, with an optional ``connectivity`` digest each.
+    """Compare two records of ``run_digest``, with an optional ``connectivity_digest`` each.
 
     Returns ``equal`` (the run digests are equal), ``first_differing_step`` (the index of the
     first step whose digests differ, or None) and ``connectivity_equal`` (None when either record
-    has no connectivity digest).
+    has no ``connectivity_digest``).
     """
     first = None
     for index, (x, y) in enumerate(zip(a["step_digests"], b["step_digests"])):
@@ -86,7 +86,7 @@ def compare(a, b):
             break
     if first is None and len(a["step_digests"]) != len(b["step_digests"]):
         first = min(len(a["step_digests"]), len(b["step_digests"]))
-    ca, cb = a.get("connectivity"), b.get("connectivity")
+    ca, cb = a.get("connectivity_digest"), b.get("connectivity_digest")
     return {
         "equal": a["digest"] == b["digest"],
         "first_differing_step": first,
