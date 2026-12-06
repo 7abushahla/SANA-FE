@@ -4,6 +4,8 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "arch.hpp"
 #include "attribute.hpp"
@@ -13,46 +15,17 @@
 #include "pipeline.hpp"
 #include "print.hpp"
 
-// NOLINTBEGIN(bugprone-easily-swappable-parameters)
+// A network of the size of VGG-16 holds hundreds of millions of connections,
+//  so each mapped connection holds only the post neuron, the synapse unit, a
+//  32-bit synapse address and a staged weight.
+static_assert(sizeof(sanafe::MappedConnection) == 24,
+        "A mapped connection must stay at 24 bytes");
+
 sanafe::MappedConnection::MappedConnection(
-        MappedNeuron &pre_neuron, MappedNeuron &post_neuron)
-        : pre_neuron(&pre_neuron)
-        , post_neuron(&post_neuron)
-// NOLINTEND(bugprone-easily-swappable-parameters)
+        MappedNeuron &post_neuron, PipelineUnit *synapse_hw)
+        : post_neuron(&post_neuron)
+        , synapse_hw(synapse_hw)
 {
-}
-
-void sanafe::MappedConnection::build_message_processing_pipeline()
-{
-    MappedNeuron &n = *post_neuron;
-    const Core &mapped_core = *(n.core);
-
-    // Cache whether *any* of the post-synaptic neuron's connections requires
-    //  forcing updates every time-step. The connections might be mapped to
-    //  different synapse units, so if this is true we still need to check each
-    //  connection before updating. However, if false, it avoids us iterating
-    //  over every connection every time-step
-    n.check_for_synapse_updates_every_timestep |=
-            synapse_hw->update_every_timestep;
-
-    // We don't support putting the buffer inside or before the synapse unit, so
-    //  unconditionally push the synapse h/w. This is because putting the buffer
-    //  here could result in a spike being sent before all computation for the
-    //  time-step has being completed (i.e. the order of spike arrival can
-    //  affect the results)
-    message_processing_pipeline.push_back(synapse_hw);
-    if ((mapped_core.pipeline_config.buffer_position >
-                buffer_before_dendrite_unit) &&
-            (n.dendrite_hw != synapse_hw))
-    {
-        message_processing_pipeline.push_back(n.dendrite_hw);
-    }
-    if ((mapped_core.pipeline_config.buffer_position >
-                buffer_before_soma_unit) &&
-            (n.soma_hw != n.dendrite_hw))
-    {
-        message_processing_pipeline.push_back(n.soma_hw);
-    }
 }
 
 void sanafe::MappedConnection::set_attributes(
@@ -183,4 +156,65 @@ void sanafe::MappedNeuron::build_neuron_processing_pipeline()
             neuron_processing_pipeline.push_back(soma_hw);
         }
     }
+}
+
+void sanafe::MappedNeuron::build_message_pipeline(PipelineUnit *synapse_hw)
+{
+    const Core &mapped_core = *core;
+
+    // Cache whether *any* of the post-synaptic neuron's connections requires
+    //  forcing updates every time-step. The connections might be mapped to
+    //  different synapse units, so if this is true we still need to check each
+    //  connection before updating. However, if false, it avoids us iterating
+    //  over every connection every time-step
+    check_for_synapse_updates_every_timestep |=
+            synapse_hw->update_every_timestep;
+
+    // The pipeline depends only on this neuron and the synapse unit, so every
+    //  connection into this neuron through the unit shares one entry
+    for (const auto &entry : message_pipelines)
+    {
+        if (entry.first == synapse_hw)
+        {
+            return;
+        }
+    }
+
+    std::vector<PipelineUnit *> pipeline;
+    // We don't support putting the buffer inside or before the synapse unit, so
+    //  unconditionally push the synapse h/w. This is because putting the buffer
+    //  here could result in a spike being sent before all computation for the
+    //  time-step has being completed (i.e. the order of spike arrival can
+    //  affect the results)
+    pipeline.push_back(synapse_hw);
+    if ((mapped_core.pipeline_config.buffer_position >
+                buffer_before_dendrite_unit) &&
+            (dendrite_hw != synapse_hw))
+    {
+        pipeline.push_back(dendrite_hw);
+    }
+    if ((mapped_core.pipeline_config.buffer_position >
+                buffer_before_soma_unit) &&
+            (soma_hw != dendrite_hw))
+    {
+        pipeline.push_back(soma_hw);
+    }
+    message_pipelines.emplace_back(synapse_hw, std::move(pipeline));
+}
+
+const std::vector<sanafe::PipelineUnit *> &
+sanafe::MappedNeuron::message_pipeline(const PipelineUnit *synapse_hw) const
+{
+    // Only read here, since messages into different cores are processed in
+    //  parallel
+    for (const auto &[unit, pipeline] : message_pipelines)
+    {
+        if (unit == synapse_hw)
+        {
+            return pipeline;
+        }
+    }
+    throw std::logic_error("No message pipeline for neuron " +
+            parent_group_name + "." + std::to_string(offset) +
+            " through this synapse unit");
 }

@@ -4,6 +4,8 @@
 //  No. DE-NA0003525 with the U.S. Department of Energy.
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <map>
 #include <optional>
 #include <set>
@@ -56,19 +58,33 @@ void sanafe::PipelineUnit::check_implemented(
     }
 }
 
-size_t sanafe::PipelineUnit::add_connection(MappedConnection &con)
+size_t sanafe::PipelineUnit::add_connection(
+        MappedConnection &con, const size_t pre_neuron_id)
 {
     // Add connection and update connection's address
-    const MappedNeuron &pre_neuron = *(con.pre_neuron);
     const MappedNeuron &post_neuron = *(con.post_neuron);
+
+    // A synapse address is 32 bits wide and its largest value marks an
+    //  unassigned connection
+    constexpr uint64_t max_connections{
+            std::numeric_limits<uint32_t>::max() - 1U};
+    if (static_cast<uint64_t>(connection_count) >= max_connections)
+    {
+        const std::string error("Synapse unit '" + name + "' already holds " +
+                std::to_string(connection_count) +
+                " connections, the most a 32-bit synapse address allows. "
+                "Mapping to h/w failed.");
+        INFO("Error: %s\n", error.c_str());
+        throw HardwareMappingError(error);
+    }
 
     // TODO: we track this in the synapse but not the dendrite h/w?
 
     // Allow the implemented h/w unit to add its own tracking for each
     //  connection if needed
-    con.mapped_synapse_hw_address = connection_count;
+    con.mapped_synapse_hw_address = static_cast<uint32_t>(connection_count);
     track_connection(
-            con.mapped_synapse_hw_address, pre_neuron.id, post_neuron.id);
+            con.mapped_synapse_hw_address, pre_neuron_id, post_neuron.id);
 
     is_used = true;
     connection_count++;

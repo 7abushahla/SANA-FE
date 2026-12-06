@@ -219,13 +219,12 @@ void sanafe::Core::map_connection(const Connection &con,
         MappedNeuron &pre_neuron, MappedNeuron &post_neuron,
         std::string synapse_hw_name)
 {
-    pre_neuron.connections_out.emplace_back(pre_neuron, post_neuron);
-    MappedConnection &mapped_con = pre_neuron.connections_out.back();
+    PipelineUnit *synapse_hw = get_synapse_hw(synapse_hw_name);
+    MappedConnection &mapped_con =
+            pre_neuron.connections_out.emplace_back(post_neuron, synapse_hw);
+    synapse_hw->add_connection(mapped_con, pre_neuron.id);
 
-    mapped_con.synapse_hw = get_synapse_hw(synapse_hw_name);
-    mapped_con.synapse_hw->add_connection(mapped_con);
-
-    mapped_con.build_message_processing_pipeline();
+    post_neuron.build_message_pipeline(synapse_hw);
     mapped_con.set_attributes(con.synapse_attributes);
     TRACE2(CHIP, "Mapped connection to hw: %s\n",
             mapped_con.synapse_hw->name.c_str());

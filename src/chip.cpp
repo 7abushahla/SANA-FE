@@ -380,6 +380,16 @@ void sanafe::SpikingChip::map_connections(const SpikingNetwork &net)
     {
         for (const Neuron &src_neuron : group.neurons)
         {
+            if (!src_neuron.edges_out.empty())
+            {
+                // Reserve the mapped neuron's connections at their exact
+                //  count, so that the vector is allocated once
+                MappedNeuron &mapped_src_neuron =
+                        mapped_neuron_groups.at(name).at(src_neuron.offset);
+                mapped_src_neuron.connections_out.reserve(
+                        mapped_src_neuron.connections_out.size() +
+                        src_neuron.edges_out.size());
+            }
             for (const Connection &con : src_neuron.edges_out)
             {
                 TRACE2(CHIP, "Mapping %s.%zu->%s.%zu\n",
@@ -435,6 +445,63 @@ void sanafe::SpikingChip::map_axons()
     //  reallocated by the containing vectors as the vectors are iteratively
     //  built.
     TRACE1(CHIP, "Creating all connection maps.\n");
+
+    // Count what the walk below appends to each core, so that the vectors it
+    //  fills are reserved once at their exact sizes. A core gains one entry of
+    //  connections_in per connection into it and one input axon per neuron
+    //  that connects into it. A core gains one output axon per pair of one of
+    //  its neurons and a core that neuron connects into.
+    size_t core_id_end = 0UL;
+    for (const Tile &tile : tiles)
+    {
+        for (const Core &core : tile.cores)
+        {
+            core_id_end = std::max(core_id_end, core.id + 1UL);
+        }
+    }
+    std::vector<size_t> connections_in_count(core_id_end, 0UL);
+    std::vector<size_t> axons_in_count(core_id_end, 0UL);
+    std::vector<size_t> axons_out_count(core_id_end, 0UL);
+    // The last neuron, by its position in the walk, that connected into each
+    //  core. Position zero means no neuron yet.
+    std::vector<size_t> last_neuron_position(core_id_end, 0UL);
+    size_t neuron_position = 0UL;
+    for (const Tile &tile : tiles)
+    {
+        for (const Core &core : tile.cores)
+        {
+            for (const MappedNeuron &mapped_neuron : core.neurons)
+            {
+                ++neuron_position;
+                for (const MappedConnection &con : mapped_neuron.connections_out)
+                {
+                    const size_t post_core_id = con.post_neuron->core->id;
+                    ++connections_in_count.at(post_core_id);
+                    if (last_neuron_position.at(post_core_id) !=
+                            neuron_position)
+                    {
+                        last_neuron_position.at(post_core_id) =
+                                neuron_position;
+                        ++axons_in_count.at(post_core_id);
+                        ++axons_out_count.at(core.id);
+                    }
+                }
+            }
+        }
+    }
+    for (Tile &tile : tiles)
+    {
+        for (Core &core : tile.cores)
+        {
+            core.connections_in.reserve(core.connections_in.size() +
+                    connections_in_count.at(core.id));
+            core.axons_in.reserve(
+                    core.axons_in.size() + axons_in_count.at(core.id));
+            core.axons_out.reserve(
+                    core.axons_out.size() + axons_out_count.at(core.id));
+        }
+    }
+
     for (Tile &tile : tiles)
     {
         for (Core &core : tile.cores)
@@ -936,7 +1003,8 @@ double sanafe::SpikingChip::process_message(
         MappedNeuron &n = *(con.post_neuron);
 
         const PipelineResult pipeline_output = execute_pipeline(
-                con.message_processing_pipeline, ts, n, &con, message_input);
+                n.message_pipeline(con.synapse_hw), ts, n, &con,
+                message_input);
         core.timestep_buffer.at(n.mapped_offset_within_core) = pipeline_output;
         message_processing_latency += pipeline_output.latency.value_or(0.0);
     }
@@ -1482,10 +1550,14 @@ void sanafe::SpikingChip::sim_create_neuron_axons(MappedNeuron &pre_neuron)
     const auto cores_out = sim_get_post_synaptic_cores(pre_neuron);
     TRACE1(CHIP, "Creating connections for neuron nid:%zu to %zu core(s)\n",
             pre_neuron.id, cores_out.size());
-    for (Core *const dest_core : cores_out)
+    pre_neuron.axon_out_addresses.reserve(
+            pre_neuron.axon_out_addresses.size() + cores_out.size());
+    for (const auto &[dest_core, connection_count] : cores_out)
     {
         // Create the axon, and add it to both the destination and source cores
         sim_allocate_axon(pre_neuron, *dest_core);
+        // Every connection of this neuron into the core joins the new axon
+        dest_core->axons_in.back().synapse_addresses.reserve(connection_count);
     }
     TRACE3(CHIP, "Allocated all axons for nid:%zu count: %d\n", pre_neuron.id,
             pre_neuron.maps_out_count);
@@ -1497,8 +1569,7 @@ void sanafe::SpikingChip::sim_create_neuron_axons(MappedNeuron &pre_neuron)
         const MappedNeuron &post_neuron = *(curr_connection.post_neuron);
         Core &post_core = *(post_neuron.core);
         TRACE3(CHIP, "\tAdding connection:%s.%zu->%s.%zu\n",
-                curr_connection.pre_neuron->parent_group_name.c_str(),
-                curr_connection.pre_neuron->offset,
+                pre_neuron.parent_group_name.c_str(), pre_neuron.offset,
                 curr_connection.post_neuron->parent_group_name.c_str(),
                 curr_connection.post_neuron->offset);
         sim_add_connection_to_axon(curr_connection, post_core);
@@ -1507,20 +1578,21 @@ void sanafe::SpikingChip::sim_create_neuron_axons(MappedNeuron &pre_neuron)
             pre_neuron.parent_group_name.c_str(), pre_neuron.id);
 }
 
-std::set<sanafe::Core *, sanafe::CoreIdLess>
+std::map<sanafe::Core *, size_t, sanafe::CoreIdLess>
 sanafe::SpikingChip::sim_get_post_synaptic_cores(const MappedNeuron &neuron)
 {
-    // Get the set of cores that this neuron broadcasts, ordered by global core
-    // id. Ids ascend with (tile, offset) for cores created tile by tile, the
-    // order upstream used before commit a851812. The order fixes the order of
-    // the neuron's axons, messages, message ids and generation delays, so a
-    // run repeats between constructions of a chip.
+    // Get the cores that this neuron broadcasts, ordered by global core id,
+    // each with the count of the neuron's connections into it. Ids ascend with
+    // (tile, offset) for cores created tile by tile, the order upstream used
+    // before commit a851812. The order fixes the order of the neuron's axons,
+    // messages, message ids and generation delays, so a run repeats between
+    // constructions of a chip.
     TRACE1(CHIP, "Counting connections for neuron nid:%zu\n", neuron.id);
-    std::set<Core *, CoreIdLess> cores_out;
+    std::map<Core *, size_t, CoreIdLess> cores_out;
     for (const MappedConnection &curr_connection : neuron.connections_out)
     {
         const MappedNeuron &post_neuron = *(curr_connection.post_neuron);
-        cores_out.insert(post_neuron.core);
+        ++cores_out[post_neuron.core];
         TRACE1(CHIP, "Connected to dest core: %zu\n", post_neuron.core->id);
     }
 
@@ -1537,11 +1609,11 @@ void sanafe::SpikingChip::sim_add_connection_to_axon(
     // Track inbound connections for the receiving (post-synaptic) core.
     //  Give the connection an address relative to its position in this buffer.
     post_core.connections_in.push_back(&con);
-    con.connection_offset = post_core.connections_in.size() - 1;
+    const size_t connection_offset = post_core.connections_in.size() - 1;
 
     // Add to the most recently created axon (for this post-synaptic core)
     AxonInModel &last_added_target_axon = post_core.axons_in.back();
-    last_added_target_axon.synapse_addresses.push_back(con.connection_offset);
+    last_added_target_axon.synapse_addresses.push_back(connection_offset);
 }
 
 void sanafe::SpikingChip::sim_print_axon_summary() const noexcept

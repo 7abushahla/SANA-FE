@@ -127,7 +127,7 @@ public:
 
     void check_implemented(bool check_implements_synapse, bool check_implements_dendrite, bool check_implements_soma) const;
     size_t add_neuron();
-    size_t add_connection(MappedConnection &con);
+    size_t add_connection(MappedConnection &con, size_t pre_neuron_id);
 
     using InputInterfaceFunc = std::function<PipelineResult(Timestep&, MappedNeuron&, std::optional<MappedConnection*>, const PipelineResult&)>;
     using OutputInterfaceFunc = std::function<void(MappedNeuron&, std::optional<MappedConnection*>, PipelineResult&)>;

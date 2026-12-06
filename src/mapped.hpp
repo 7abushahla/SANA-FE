@@ -8,9 +8,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <map>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 #include <unordered_set>
 
@@ -40,19 +42,24 @@ public:
 class MappedConnection
 {
 public:
-    // Note raw pointers are required here, since there's a circular dependency
-    //  between MappedConnection and MappedNeuron
-    MappedNeuron *const pre_neuron;
-    MappedNeuron *const post_neuron;
-    PipelineUnit *synapse_hw{nullptr};
-    std::vector<PipelineUnit *> message_processing_pipeline;
-    size_t connection_offset{0UL};
-    size_t mapped_dendrite_hw_address{0UL};
-    size_t mapped_synapse_hw_address{0UL};
+    // The synapse address of a connection that no synapse unit has taken yet
+    static constexpr uint32_t unassigned{std::numeric_limits<uint32_t>::max()};
 
-    explicit MappedConnection(MappedNeuron &pre_neuron, MappedNeuron &post_neuron);
+    // Note raw pointers are required here, since there's a circular dependency
+    //  between MappedConnection and MappedNeuron. The pre-synaptic neuron is
+    //  the neuron whose connections_out holds the connection. The message
+    //  pipeline is shared by all connections into the post-synaptic neuron
+    //  through the same synapse unit, and is held by that neuron.
+    MappedNeuron *post_neuron;
+    PipelineUnit *synapse_hw;
+    uint32_t mapped_synapse_hw_address{unassigned};
+    // A weight staged for the synapse unit by a load that passes no attribute
+    //  maps. The load of a network leaves it at zero. It fills bytes that
+    //  alignment would otherwise pad.
+    int32_t bulk_weight{0};
+
+    MappedConnection(MappedNeuron &post_neuron, PipelineUnit *synapse_hw);
     void set_attributes(const std::map<std::string, sanafe::ModelAttribute> &attributes) const;
-    void build_message_processing_pipeline();
 };
 
 class MappedNeuron
@@ -71,6 +78,11 @@ public:
     PipelineUnit *soma_hw{nullptr};
     AxonOutUnit *axon_out_hw{nullptr};
     std::vector<PipelineUnit *> neuron_processing_pipeline;
+    // One message pipeline per synapse unit that connects into this neuron,
+    //  in the order the units were first mapped. Every connection into this
+    //  neuron through a unit executes the same pipeline.
+    std::vector<std::pair<PipelineUnit *, std::vector<PipelineUnit *>>>
+            message_pipelines;
 
     size_t mapped_offset_within_core{std::numeric_limits<size_t>::max()};
     size_t mapped_dendrite_hw_address{std::numeric_limits<size_t>::max()};
@@ -95,6 +107,8 @@ public:
 
     MappedNeuron& operator=(MappedNeuron&& other) = default;
     void set_attributes(const std::map<std::string, ModelAttribute> &attributes, std::optional<bool> set_log_spikes=std::nullopt);
+    void build_message_pipeline(PipelineUnit *synapse_hw);
+    [[nodiscard]] const std::vector<PipelineUnit *> &message_pipeline(const PipelineUnit *synapse_hw) const;
 
 private:
     void build_neuron_processing_pipeline();
