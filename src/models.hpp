@@ -414,6 +414,8 @@ public:
 
 // Loihi 2 route candidate program: integrates every update, adds its window bias once and its
 // per-check bias at each check, and compares the threshold only on strided steps of its window.
+// With check_ticks it compares the threshold only at the listed updates instead, and adds the
+// bias of check_biases that belongs to each check.
 // A modeled neuron program with the semantics of an integer block rule, not Intel microcode.
 class GatedInt24IfModel : public SomaUnit
 {
@@ -458,6 +460,8 @@ public:
         {"graded_values", "(list[int]) Signed 32-bit value sent per update, then zero. Sets the neuron as a graded source. Refused where the time-step buffer is inside the soma unit or before the axon-out unit, since the soma runs on the message path there."},
         {"strict", "(bool) Stop the run when the input or the membrane leaves signed 24 bits, and record their extremes as neuron traces."},
         {"hold_input", "(bool) Hold the input current. Input is added to a current register, which drives the membrane on every update before window_stop."},
+        {"check_ticks", "(list[int]) Strictly increasing zero-based update indices of the threshold checks, in place of the window. Refused beside window_start, window_stop, stride, bias_at_start, bias_per_check and hold_input."},
+        {"check_biases", "(list[int]) Signed 24-bit drive added at each check of check_ticks, before the threshold test, one per tick. Lists of unequal length are refused at the first update."},
     };
 private:
     struct State
@@ -498,6 +502,19 @@ private:
         // window_start.
         bool hold_input{false};
         int32_t held_current{0};
+        // The window attributes set explicitly, one bit each, in the order of
+        // gated_window_attributes in integer_models.cpp, so that the list of check ticks
+        // refuses them even when set to their defaults.
+        uint8_t window_attributes_set{0};
+        // With check_ticks the neuron compares its threshold only at the listed updates and adds
+        // check_biases[j] at its j-th check, in place of the window and its two biases. It
+        // integrates on every update as before. next_check is the index of the first listed
+        // update not yet reached. A neuron without check_ticks takes the window path.
+        bool has_check_ticks{false};
+        bool has_check_biases{false};
+        std::vector<int32_t> check_ticks;
+        std::vector<int32_t> check_biases;
+        size_t next_check{0};
     };
     std::vector<State> states;
 };

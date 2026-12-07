@@ -1,5 +1,6 @@
 // Integer numerical reference models. No hardware ISA fidelity is implied.
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -213,6 +214,26 @@ void sanafe::Int24IfModel::reset()
     }
 }
 
+namespace
+{
+// The attributes of the window path of the gated neuron, which the list of check ticks replaces,
+// in the order of the bits of window_attributes_set and of the refusal that names one of them.
+constexpr std::array<const char *, 5> gated_window_attributes{
+        "window_start", "window_stop", "stride", "bias_at_start", "bias_per_check"};
+
+uint8_t gated_window_attribute_bit(const std::string &name)
+{
+    for (size_t i = 0; i < gated_window_attributes.size(); ++i)
+    {
+        if (name == gated_window_attributes.at(i))
+        {
+            return static_cast<uint8_t>(1U << i);
+        }
+    }
+    return 0U;
+}
+}
+
 void sanafe::GatedInt24IfModel::set_attribute_neuron(const size_t address,
         const std::string &name, const ModelAttribute &param)
 {
@@ -224,7 +245,45 @@ void sanafe::GatedInt24IfModel::set_attribute_neuron(const size_t address,
     const auto int32_attr = [&](const int64_t lo, const int64_t hi, const char *what) {
         return static_cast<int32_t>(checked_integer(static_cast<double>(param), lo, hi, what));
     };
-    if (name == "currents")
+    const auto integer_list = [&](const char *what) -> const std::vector<ModelAttribute> & {
+        if (!std::holds_alternative<std::vector<ModelAttribute>>(param.value))
+        {
+            throw std::invalid_argument(std::string("IF ") + what +
+                    " must be a list of integers");
+        }
+        return std::get<std::vector<ModelAttribute>>(param.value);
+    };
+    if (name == "check_ticks")
+    {
+        std::vector<int32_t> ticks;
+        for (const auto &value : integer_list("check_ticks"))
+        {
+            const auto tick = static_cast<int32_t>(checked_integer(static_cast<double>(value),
+                    0, std::numeric_limits<int32_t>::max(), "IF check_ticks entry"));
+            if (!ticks.empty() && tick <= ticks.back())
+            {
+                throw std::invalid_argument("IF check_ticks must be strictly increasing, and "
+                        "entry " + std::to_string(ticks.size()) + " is " +
+                        std::to_string(tick) + " after " + std::to_string(ticks.back()));
+            }
+            ticks.push_back(tick);
+        }
+        state.check_ticks = std::move(ticks);
+        state.has_check_ticks = true;
+        state.next_check = 0;
+    }
+    else if (name == "check_biases")
+    {
+        std::vector<int32_t> biases;
+        for (const auto &value : integer_list("check_biases"))
+        {
+            biases.push_back(static_cast<int32_t>(checked_integer(static_cast<double>(value),
+                    voltage_min, voltage_max, "IF signed 24-bit check_biases entry")));
+        }
+        state.check_biases = std::move(biases);
+        state.has_check_biases = true;
+    }
+    else if (name == "currents")
     {
         std::vector<int32_t> values;
         for (const auto &value : std::get<std::vector<ModelAttribute>>(param.value))
@@ -296,10 +355,30 @@ void sanafe::GatedInt24IfModel::set_attribute_neuron(const size_t address,
                 ? std::get<bool>(param.value)
                 : int32_attr(0, 1, "IF strict flag (bool or 0/1)") != 0;
     }
+    state.window_attributes_set |= gated_window_attribute_bit(name);
     // Checked after every attribute.
     if (state.graded_source && state.hold_input)
     {
         throw std::invalid_argument("A graded source does not take hold_input");
+    }
+    // The list of check ticks replaces the window and its two biases, so it is refused beside
+    // any of them set explicitly, whichever of the two is set second. It is refused beside
+    // hold_input, whose register is bounded by window_stop.
+    if (state.has_check_ticks && (state.window_attributes_set != 0U))
+    {
+        for (size_t i = 0; i < gated_window_attributes.size(); ++i)
+        {
+            if ((state.window_attributes_set & (1U << i)) != 0U)
+            {
+                throw std::invalid_argument(std::string("IF check_ticks does not take ") +
+                        gated_window_attributes.at(i) +
+                        ", since the list of check ticks replaces the window and its biases");
+            }
+        }
+    }
+    if (state.has_check_ticks && state.hold_input)
+    {
+        throw std::invalid_argument("IF check_ticks does not take hold_input");
     }
 }
 
@@ -345,6 +424,23 @@ sanafe::PipelineResult sanafe::GatedInt24IfModel::update(const size_t address,
     {
         throw std::invalid_argument("IF window requires window_start < window_stop");
     }
+    // The two lists may reach the soma in separate calls, so their lengths are compared here,
+    // from the first update on.
+    if (state.has_check_ticks || state.has_check_biases)
+    {
+        if (!state.has_check_ticks)
+        {
+            throw std::invalid_argument("IF check_biases requires check_ticks");
+        }
+        if (state.check_ticks.size() != state.check_biases.size())
+        {
+            throw std::invalid_argument("IF check_ticks has " +
+                    std::to_string(state.check_ticks.size()) +
+                    " entries and check_biases has " +
+                    std::to_string(state.check_biases.size()) +
+                    ", and each check tick takes one bias");
+        }
+    }
     const int64_t external = state.cursor < state.currents.size()
             ? state.currents.at(state.cursor) : 0;
     if (state.cursor < state.currents.size())
@@ -386,15 +482,36 @@ sanafe::PipelineResult sanafe::GatedInt24IfModel::update(const size_t address,
         drive = state.held_current;
     }
     int64_t v = static_cast<int64_t>(state.voltage) + drive;
-    if (u == state.window_start)
+    bool check = false;
+    if (state.has_check_ticks)
     {
-        v += state.bias_at_start;
+        // The list is read by the neuron's own update index, as the window is. Listed updates
+        // already passed are skipped, which matters only when the list is set again mid-run.
+        while (state.next_check < state.check_ticks.size() &&
+                static_cast<int64_t>(state.check_ticks.at(state.next_check)) < u)
+        {
+            ++state.next_check;
+        }
+        check = state.next_check < state.check_ticks.size() &&
+                static_cast<int64_t>(state.check_ticks.at(state.next_check)) == u;
+        if (check)
+        {
+            v += state.check_biases.at(state.next_check);
+            ++state.next_check;
+        }
     }
-    const bool check = u >= state.window_start && u < state.window_stop &&
-            (u - state.window_start) % state.stride == 0;
-    if (check)
+    else
     {
-        v += state.bias_per_check;
+        if (u == state.window_start)
+        {
+            v += state.bias_at_start;
+        }
+        check = u >= state.window_start && u < state.window_stop &&
+                (u - state.window_start) % state.stride == 0;
+        if (check)
+        {
+            v += state.bias_per_check;
+        }
     }
     if (state.strict)
     {
@@ -444,6 +561,7 @@ void sanafe::GatedInt24IfModel::reset()
         state.membrane_min = 0;
         state.membrane_max = 0;
         state.held_current = 0;
+        state.next_check = 0;
     }
 }
 
