@@ -582,3 +582,76 @@ def test_load_after_a_bulk_load_gives_the_existing_run():
     sanafe.bulk.load(chip, network, calls_of(made, runs_of(edges)))
     chip.load(connected)
     assert payload_digest(chip) == BINARY_DIGEST
+
+
+def spoiled_networks(groups, arch):
+    """Networks of ``groups`` with one more neuron that ``map_neurons`` cannot map, by name. In
+    ``unplaced`` the neuron has no core and is the first in the order of mapping. In ``late`` it is
+    mapped last, to a core that lacks its soma unit, so the chip has mapped every other neuron
+    when the error comes."""
+    unplaced, _ = build_network(groups, arch)
+    unplaced.create_neuron_group("unplaced", 1)
+    late, _ = build_network(groups, arch)
+    neuron = late.create_neuron_group("late", 1)[0]
+    neuron.set_attributes(soma_hw_name="absent_soma")
+    neuron.map_to_core(arch.tiles[0].cores[0])
+    return {"unplaced": (unplaced, r"unplaced\.0 not mapped"), "late": (late, "absent_soma")}
+
+
+def test_a_neuron_that_cannot_be_mapped_leaves_the_chip_failed_until_a_valid_load():
+    groups, edges = binary_parts()
+    arch = load_loihi2_candidate()
+    network, made = build_network(groups, arch)
+    valid = calls_of(made, runs_of(edges))
+    for name, (spoiled, message) in spoiled_networks(groups, arch).items():
+        chip = sanafe.SpikingChip(arch)
+        with pytest.raises(sanafe.HardwareMappingError, match=message):
+            chip.load_neurons(spoiled)
+        with pytest.raises(RuntimeError, match="load_neurons or load"):
+            run(chip, 1)
+        with pytest.raises(RuntimeError, match="load_neurons or load"):
+            chip.sim(1)
+        with pytest.raises(RuntimeError, match="load_neurons or load"):
+            chip.connect_bulk(*valid[0])
+        with pytest.raises(RuntimeError, match="load_neurons or load"):
+            chip.finish_load()
+        assert sanafe.bulk.load(chip, network, valid) == len(edges), name
+        assert payload_digest(chip) == BINARY_DIGEST, name
+
+
+def test_load_clears_an_open_or_failed_bulk_load_and_runs():
+    groups, edges = binary_parts()
+    arch = load_loihi2_candidate()
+    network, made = build_network(groups, arch)
+    connected, _ = build_network(groups, arch, edges)
+    first, second = calls_of(made, runs_of(edges))
+    heavy = [edges[0][:4] + (40000,)] + list(edges[1:])
+
+    def open_load(chip):
+        chip.load_neurons(network)
+        chip.connect_bulk(*first)
+
+    def failed_in_finish_load(chip):
+        chip.load_neurons(network)
+        for item in calls_of(made, runs_of(heavy)):
+            chip.connect_bulk(*item)
+        with pytest.raises(ValueError, match="signed 16-bit"):
+            chip.finish_load()
+
+    def failed_in_load_neurons(chip):
+        spoiled, message = spoiled_networks(groups, arch)["late"]
+        with pytest.raises(sanafe.HardwareMappingError, match=message):
+            chip.load_neurons(spoiled)
+
+    for state in (open_load, failed_in_finish_load, failed_in_load_neurons):
+        chip = sanafe.SpikingChip(arch)
+        state(chip)
+        with pytest.raises(RuntimeError):
+            chip.sim(1)
+        chip.load(connected)
+        assert payload_digest(chip) == BINARY_DIGEST, state.__name__
+        # The bulk load is closed, so its calls are refused as on a chip that never opened one.
+        with pytest.raises(RuntimeError, match="needs an open bulk load"):
+            chip.connect_bulk(*second)
+        with pytest.raises(RuntimeError, match="needs an open bulk load"):
+            chip.finish_load()
