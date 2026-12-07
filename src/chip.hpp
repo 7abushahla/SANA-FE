@@ -21,6 +21,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <unordered_map>
 #include <ostream>
 #include <set>
 #include <string>
@@ -85,7 +86,7 @@ public:
     //  neurons, and finishes by assigning synapse addresses and building axons
     //  in the walk of load. No connection object is made on the network side.
     void load_neurons(const SpikingNetwork &net);
-    size_t connect_bulk(const NeuronGroup &src_group, const NeuronGroup &dst_group, const int64_t *src, const int64_t *dst, const int64_t *weight, size_t count);
+    size_t connect_bulk(const NeuronGroup &src_group, const NeuronGroup &dst_group, const int64_t *src, const int64_t *dst, const int64_t *weight, size_t count, const int64_t *delay = nullptr);
     void finish_load();
     // Refuses a run while a bulk load is open or after one failed.
     void check_ready_to_run() const;
@@ -165,6 +166,9 @@ private:
 
     std::shared_ptr<BookSimConfig> booksim_config;
     BulkLoadState bulk_load_state{BulkLoadState::none};
+    // The nonzero delays of an open bulk load, by the id of the source neuron,
+    //  one entry per connection of that neuron up to its last delayed one.
+    std::unordered_map<size_t, std::vector<uint8_t>> bulk_delays;
     std::atomic<long int> total_messages_sent{0L};
     size_t total_neurons_mapped{0UL};
     long int total_neurons_updated{0L};

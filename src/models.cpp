@@ -1121,7 +1121,7 @@ const sanafe::ModelMap &sanafe::get_builtin_models()
                                       &CurrentBasedSynapseModel::
                                               current_based_synapse_attributes},
                     {"current_based_int", &IntegerCurrentBasedSynapseModel::attributes},
-                    {"accumulator_int", nullptr},
+                    {"accumulator_int", &IntegerAccumulatorModel::attributes},
                     {"integrate_fire_int24", &Int24IfModel::attributes},
                     {"integrate_fire_int24_gated", &GatedInt24IfModel::attributes},
                     {"cuba_lif_int24", &CubaLifInt24Model::attributes},

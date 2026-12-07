@@ -16,7 +16,7 @@ import pytest
 
 import sanafe
 import sanafe.bulk
-from sanafe.digest import connectivity_digest
+from sanafe.digest import connectivity_digest, run_digest
 from sanafe.loihi2 import load_loihi2_candidate
 
 import test_graded_messages as graded
@@ -655,3 +655,99 @@ def test_load_clears_an_open_or_failed_bulk_load_and_runs():
             chip.connect_bulk(*second)
         with pytest.raises(RuntimeError, match="needs an open bulk load"):
             chip.finish_load()
+
+
+# Rows of a network with delayed connections, one item per call in order:
+# (src_group, dst_group, rows of (src, dst, weight), delays or None). The source input[0] has rows
+# from a call without delays followed by one with delays, and from one with delays followed by
+# one without, so the delays must stay aligned with the rows of each source across calls.
+DELAYED_CALLS = [
+    ("input", "layer_0", [(0, 0, 2), (1, 1, 3)], None),
+    ("input", "layer_0", [(0, 1, 4), (1, 2, 5), (0, 2, 1)], [2, 1, 0]),
+    ("input", "layer_1", [(0, 0, 3), (1, 1, -2)], [3, 1]),
+    ("input", "layer_1", [(0, 1, 6), (1, 0, 7)], None),
+]
+
+
+def delayed_groups():
+    return [
+        ("input", "loihi_if_gated",
+         [dict(graded_values=[3, 1, 2]), dict(graded_values=[2, 0, 4])], [(0, 0)] * 2),
+        ("layer_0", "loihi_if_gated", [dict(DST) for _ in range(3)], [(0, 1)] * 3),
+        ("layer_1", "loihi_if_gated", [dict(DST) for _ in range(2)], [(1, 0)] * 2),
+    ]
+
+
+def delayed_items(made, calls):
+    """The items of ``sanafe.bulk.load`` for ``calls``, with a sixth entry where a call has
+    delays."""
+    items = []
+    for s, d, rows, delays in calls:
+        src, dst, weight = (np.array(column, dtype=np.int64) for column in zip(*rows))
+        item = (made[s], made[d], src, dst, weight)
+        if delays is not None:
+            item += (np.array(delays, dtype=np.int64),)
+        items.append(item)
+    return items
+
+
+def delayed_chip_existing(calls):
+    """The network of ``calls`` connected by ``connect_neurons_sparse`` and loaded by load."""
+    arch = load_loihi2_candidate()
+    network, made = build_network(delayed_groups(), arch)
+    for s, d, rows, delays in calls:
+        attributes = {"weight": [w for _, _, w in rows]}
+        if delays is not None:
+            attributes["delay"] = list(delays)
+        made[s].connect_neurons_sparse(made[d], attributes, [(a, b) for a, b, _ in rows])
+    chip = sanafe.SpikingChip(arch)
+    chip.load(network)
+    return chip
+
+
+def test_delayed_connections_load_alike_on_both_paths():
+    steps = 8
+    existing = delayed_chip_existing(DELAYED_CALLS)
+    existing_connectivity = connectivity_digest(existing)
+    existing_run = run_digest(existing, steps)
+
+    arch = load_loihi2_candidate()
+    network, made = build_network(delayed_groups(), arch)
+    chip = sanafe.SpikingChip(arch)
+    assert sanafe.bulk.load(chip, network, delayed_items(made, DELAYED_CALLS)) == 9
+    assert connectivity_digest(chip) == existing_connectivity
+    assert run_digest(chip, steps)["digest"] == existing_run["digest"]
+
+    # The delays move the run, so the equal digests show that the bulk load applied them.
+    undelayed = [(s, d, rows, None) for s, d, rows, _ in DELAYED_CALLS]
+    assert run_digest(delayed_chip_existing(undelayed), steps)["digest"] != \
+        existing_run["digest"]
+
+
+def test_a_bulk_delay_outside_its_range_is_refused_before_any_row_is_appended():
+    steps = 8
+    expected = run_digest(delayed_chip_existing(DELAYED_CALLS), steps)["digest"]
+    arch = load_loihi2_candidate()
+    network, made = build_network(delayed_groups(), arch)
+    items = delayed_items(made, DELAYED_CALLS)
+    src_group, dst_group, src, dst, weight, delay = items[1]
+    refused = [
+        (with_value(delay, 1, 64), r"Delay 64 at row 1 from input\[1\] to layer_0\[2\]"),
+        (with_value(delay, 2, -1), r"Delay -1 at row 2 from input\[0\] to layer_0\[2\]"),
+        (delay[:-1], "length"),
+    ]
+    for bad, message in refused:
+        chip = sanafe.SpikingChip(arch)
+        chip.load_neurons(network)
+        chip.connect_bulk(*items[0])
+        with pytest.raises(ValueError, match=message):
+            chip.connect_bulk(src_group, dst_group, src, dst, weight, delay=bad)
+        for item in items[1:]:
+            chip.connect_bulk(*item[:5], **({"delay": item[5]} if len(item) == 6 else {}))
+        chip.finish_load()
+        assert run_digest(chip, steps)["digest"] == expected, message
+    # The delay is a keyword-only argument.
+    chip = sanafe.SpikingChip(arch)
+    chip.load_neurons(network)
+    with pytest.raises(TypeError):
+        chip.connect_bulk(src_group, dst_group, src, dst, weight, delay)

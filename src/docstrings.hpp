@@ -345,8 +345,11 @@ Args:
     dst (numpy.ndarray): Offsets of the destination neurons in dst_group.
     weight (numpy.ndarray): Signed weights inside 32 bits. The synapse unit
         checks its own range in finish_load.
+    delay (numpy.ndarray, optional): Keyword only. The delay of each row, from
+        0 to 63 in Lava's meaning, which finish_load gives to the units as load
+        gives the edge attribute delay. Absent, no row has a delay.
 
-    The three arrays are one-dimensional and of equal length. They hold signed
+    The arrays are one-dimensional and of equal length. They hold signed
     integers of any width or unsigned integers of at most 32 bits, and each is
     copied to contiguous int64 only when it is not already so.
 
@@ -357,8 +360,9 @@ Raises:
     TypeError: If an array holds floating, boolean or 64-bit unsigned values.
     ValueError: If an array is not one-dimensional, the lengths differ, a group
         is not loaded or differs in size from the loaded group of its name, an
-        index is outside its group, or a weight is outside signed 32 bits. The
-        message names the group, the index and the row.
+        index is outside its group, a weight is outside signed 32 bits, or a
+        delay is outside 0 to 63. The message names the group, the index and
+        the row.
     HardwareMappingError: If the core of a destination neuron lacks its
         synapse unit, as load raises it.
     RuntimeError: If no bulk load is open, after finish_load, or in the failed

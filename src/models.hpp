@@ -354,19 +354,61 @@ private:
     std::vector<int16_t> weights;
 };
 
+// Sums the integer charges that reach a neuron in one step. A synapse with the edge attribute
+// delay d, from 0 to 63 with Lava's meaning, holds its charge back, so that a message processed
+// in step s reaches the soma in step s + 1 + d. The charge of a delayed synapse waits in a table
+// of the neuron, keyed by the chip's step, until the chip releases it in that step, whether or
+// not any message arrives then. The delays are a table of the unit indexed by the synapse
+// address, which counts the connections of one synapse unit, so they are unambiguous on a core
+// with one synapse unit, as the Loihi 2 candidate has.
 class IntegerAccumulatorModel : public DendriteUnit
 {
 public:
-    IntegerAccumulatorModel() { register_attributes(AccumulatorModel::accumulator_attributes); }
+    IntegerAccumulatorModel() { register_attributes(attributes); }
     void set_attribute_hw(const std::string &, const ModelAttribute &) override {}
     void set_attribute_neuron(size_t, const std::string &, const ModelAttribute &) override {}
-    void set_attribute_edge(size_t, const std::string &, const ModelAttribute &) override {}
+    void set_attribute_edge(size_t synapse_address, const std::string &name,
+            const ModelAttribute &param) override;
     PipelineResult update(size_t address, std::optional<double> current,
             std::optional<size_t> synapse_address, long int timestep) override;
+    // Clears the charges of the present step and every pending charge. The delays are part of
+    // the mapping and stay.
     void reset() override;
+    // Takes the charge pending for the given step of the neuron at address, if any. A charge
+    // keyed by step k is due at the soma in step k + 1.
+    std::optional<int64_t> release(size_t address, long int step);
+    // Forgets every delay, for a chip that clears its mapping.
+    void clear_delays();
+    static constexpr int max_delay{63};
+    static inline const std::unordered_map<std::string, std::string> attributes{
+        {"delay", "(int) Edge delay from 0 to 63 in Lava's meaning: a message processed in "
+                  "step s reaches the soma in step s + 1 + delay."},
+        // Accepted without a warning, as the floating-point accumulator accepts them.
+        {"reset_mode", "(str) Soma attribute, accepted and ignored."},
+        {"reverse_reset_mode", "(str) Soma attribute, accepted and ignored."},
+        {"reset", "(int) Soma attribute, accepted and ignored."},
+        {"reverse_reset", "(int) Soma attribute, accepted and ignored."},
+        {"bias", "(int) Soma attribute, accepted and ignored."},
+        {"threshold", "(int) Soma attribute, accepted and ignored."},
+        {"reverse_threshold", "(int) Soma attribute, accepted and ignored."},
+        {"leak_decay", "(float) Soma attribute, accepted and ignored."},
+        {"noise", "(str) Soma attribute, accepted and ignored."},
+        {"weight", "(int) Synapse attribute, accepted and ignored."},
+        {"w", "(int) Synapse attribute, accepted and ignored."},
+        {"latency", "(float) Attribute accepted and ignored."},
+    };
 private:
+    struct PendingCharge
+    {
+        long int step;
+        int64_t charge;
+    };
     std::vector<std::optional<int64_t>> charges;
     std::vector<long int> timestamps;
+    // One delay per synapse address, held only up to the last address given a nonzero delay.
+    std::vector<uint8_t> delays;
+    // The pending charges of each neuron, at most one per step and at most 63 at a time.
+    std::vector<std::vector<PendingCharge>> pending;
 };
 
 class Int24IfModel : public SomaUnit

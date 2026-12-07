@@ -707,7 +707,8 @@ BulkColumn bulk_column(const pybind11::array &values, const std::string &name)
 size_t pyconnect_bulk(sanafe::SpikingChip &self,
         const sanafe::NeuronGroup &src_group,
         const sanafe::NeuronGroup &dst_group, const pybind11::array &src,
-        const pybind11::array &dst, const pybind11::array &weight)
+        const pybind11::array &dst, const pybind11::array &weight,
+        const std::optional<pybind11::array> &delay)
 {
     const BulkColumn src_values = bulk_column(src, "src");
     const BulkColumn dst_values = bulk_column(dst, "dst");
@@ -721,9 +722,23 @@ size_t pyconnect_bulk(sanafe::SpikingChip &self,
                 std::to_string(dst_values.shape(0)) + " and " +
                 std::to_string(weight_values.shape(0)) + ".");
     }
+    BulkColumn delay_values;
+    const int64_t *delay_data = nullptr;
+    if (delay.has_value())
+    {
+        delay_values = bulk_column(delay.value(), "delay");
+        if (delay_values.shape(0) != count)
+        {
+            throw pybind11::value_error(
+                    "delay must have the length of src, dst and weight, " +
+                    std::to_string(count) + ", not " +
+                    std::to_string(delay_values.shape(0)) + ".");
+        }
+        delay_data = delay_values.data();
+    }
     return self.connect_bulk(src_group, dst_group, src_values.data(),
             dst_values.data(), weight_values.data(),
-            static_cast<size_t>(count));
+            static_cast<size_t>(count), delay_data);
 }
 
 // The connectivity of one core, one entry per synapse of each of its input
@@ -1673,7 +1688,8 @@ PYBIND11_MODULE(sanafecpp, m)
                     docstrings::spiking_chip_connect_bulk_doc,
                     pybind11::arg("src_group"), pybind11::arg("dst_group"),
                     pybind11::arg("src"), pybind11::arg("dst"),
-                    pybind11::arg("weight"))
+                    pybind11::arg("weight"), pybind11::kw_only(),
+                    pybind11::arg("delay") = pybind11::none())
             .def("finish_load", &sanafe::SpikingChip::finish_load,
                     docstrings::spiking_chip_finish_load_doc)
             .def_readonly("core_count", &sanafe::SpikingChip::core_count,

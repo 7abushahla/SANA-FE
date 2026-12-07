@@ -269,7 +269,7 @@ sanafe::SpikingChip::loaded_group(const NeuronGroup &group)
 
 size_t sanafe::SpikingChip::connect_bulk(const NeuronGroup &src_group,
         const NeuronGroup &dst_group, const int64_t *src, const int64_t *dst,
-        const int64_t *weight, const size_t count)
+        const int64_t *weight, const size_t count, const int64_t *delay)
 {
     check_bulk_load_open("connect_bulk");
     auto &src_neurons = loaded_group(src_group);
@@ -313,6 +313,17 @@ size_t sanafe::SpikingChip::connect_bulk(const NeuronGroup &src_group,
                     "] to " + dst_group.name + "[" +
                     std::to_string(dst_index) +
                     "] is outside signed 32 bits.");
+        }
+        if ((delay != nullptr) &&
+                ((delay[row] < 0) ||
+                        (delay[row] > IntegerAccumulatorModel::max_delay)))
+        {
+            throw std::invalid_argument("Delay " + std::to_string(delay[row]) +
+                    " at row " + std::to_string(row) + " from " +
+                    src_group.name + "[" + std::to_string(src_index) +
+                    "] to " + dst_group.name + "[" +
+                    std::to_string(dst_index) + "] is outside 0 to " +
+                    std::to_string(IntegerAccumulatorModel::max_delay) + ".");
         }
         const auto dst_offset = static_cast<size_t>(dst_index);
         if (dst_units[dst_offset] == nullptr)
@@ -363,10 +374,19 @@ size_t sanafe::SpikingChip::connect_bulk(const NeuronGroup &src_group,
     {
         const auto src_offset = static_cast<size_t>(src[row]);
         const auto dst_offset = static_cast<size_t>(dst[row]);
-        MappedConnection &con =
-                src_neurons[src_offset].get().connections_out.emplace_back(
-                        dst_neurons[dst_offset].get(), dst_units[dst_offset]);
+        MappedNeuron &pre = src_neurons[src_offset].get();
+        MappedConnection &con = pre.connections_out.emplace_back(
+                dst_neurons[dst_offset].get(), dst_units[dst_offset]);
         con.bulk_weight = static_cast<int32_t>(weight[row]);
+        // A mapped connection has no room for its delay, so a nonzero delay
+        //  waits beside the connections of its source neuron, at the index
+        //  of its connection, until finish_load gives it to the units.
+        if ((delay != nullptr) && (delay[row] != 0))
+        {
+            std::vector<uint8_t> &staged = bulk_delays[pre.id];
+            staged.resize(pre.connections_out.size(), 0U);
+            staged.back() = static_cast<uint8_t>(delay[row]);
+        }
     }
 
     return count;
@@ -386,17 +406,46 @@ void sanafe::SpikingChip::finish_load()
     //  map whose forward flags keep their defaults.
     std::map<std::string, ModelAttribute> weight_map;
     weight_map["weight"].name = "weight";
+    // A connection with a nonzero delay takes it in the same map as its
+    //  weight, as load forwards the delay of a connection.
+    std::map<std::string, ModelAttribute> delayed_map;
+    delayed_map["weight"].name = "weight";
+    delayed_map["delay"].name = "delay";
     for (auto &[name, refs] : mapped_neuron_groups)
     {
         for (MappedNeuron &pre : refs)
         {
-            for (MappedConnection &con : pre.connections_out)
+            const std::vector<uint8_t> *staged = nullptr;
+            if (!bulk_delays.empty())
             {
+                const auto found = bulk_delays.find(pre.id);
+                if (found != bulk_delays.end())
+                {
+                    staged = &found->second;
+                }
+            }
+            for (size_t index = 0; index < pre.connections_out.size(); ++index)
+            {
+                MappedConnection &con = pre.connections_out[index];
                 con.synapse_hw->add_connection(con, pre.id);
                 con.post_neuron->build_message_pipeline(con.synapse_hw);
-                weight_map.at("weight").value =
-                        static_cast<int>(con.bulk_weight);
-                con.set_attributes(weight_map);
+                const uint8_t con_delay =
+                        ((staged != nullptr) && (index < staged->size())) ?
+                        (*staged)[index] :
+                        0U;
+                if (con_delay != 0U)
+                {
+                    delayed_map.at("weight").value =
+                            static_cast<int>(con.bulk_weight);
+                    delayed_map.at("delay").value = static_cast<int>(con_delay);
+                    con.set_attributes(delayed_map);
+                }
+                else
+                {
+                    weight_map.at("weight").value =
+                            static_cast<int>(con.bulk_weight);
+                    con.set_attributes(weight_map);
+                }
             }
             if (pre.connections_out.capacity() > pre.connections_out.size())
             {
@@ -407,6 +456,7 @@ void sanafe::SpikingChip::finish_load()
     // The axons are built once, after the last connection, in the walk of load.
     map_axons();
     record_hw_in_use();
+    bulk_delays.clear();
     bulk_load_state = BulkLoadState::finished;
 }
 
@@ -449,11 +499,20 @@ void sanafe::SpikingChip::clear_hw()
                 hw->connection_count = 0;
                 hw->is_used = false;
                 hw->reset();
+                // A delay is set only on the connections that have one, so
+                //  the delays of the previous mapping must not survive it
+                auto *accumulator =
+                        dynamic_cast<IntegerAccumulatorModel *>(hw.get());
+                if (accumulator != nullptr)
+                {
+                    accumulator->clear_delays();
+                }
             }
         }
     }
 
     mapped_neuron_groups.clear();
+    bulk_delays.clear();
 }
 
 void sanafe::SpikingChip::map_neurons(const SpikingNetwork &net)
@@ -1112,6 +1171,49 @@ void sanafe::SpikingChip::receive_message(Message &m)
     core.messages_in.emplace_back(m);
 }
 
+namespace
+{
+// Adds the charge that the delayed synapses of a neuron hold for this step to the input read
+//  from the time-step buffer, where the messages of the previous step left their sum. Only the
+//  integer accumulator holds delayed charges. It needs the buffer before the soma unit, since
+//  with the buffer earlier the dendrite gets no synapse address and with it later the soma runs
+//  on the message path. The release adds no energy and no latency, since each synaptic event was
+//  charged when its message arrived.
+void add_released_charge(
+        const sanafe::Timestep &ts, sanafe::MappedNeuron &n, sanafe::PipelineResult &input)
+{
+    if (n.core->pipeline_config.buffer_position != sanafe::buffer_before_soma_unit)
+    {
+        throw std::invalid_argument(n.parent_group_name + "[" +
+                std::to_string(n.offset) +
+                "]: A delayed synapse requires the time-step buffer before the "
+                "soma unit");
+    }
+    // Only IntegerAccumulatorModel sets holds_delayed_charges.
+    auto *accumulator =
+            static_cast<sanafe::IntegerAccumulatorModel *>(n.dendrite_hw);
+    const std::optional<int64_t> released =
+            accumulator->release(n.mapped_dendrite_hw_address, ts.timestep - 1);
+    if (!released.has_value())
+    {
+        return;
+    }
+    // The buffer holds a sum inside signed 32 bits, exact as a double.
+    const int64_t direct = input.current.has_value() ?
+            static_cast<int64_t>(input.current.value()) :
+            0;
+    const int64_t sum = direct + released.value();
+    if ((sum < std::numeric_limits<int32_t>::min()) ||
+            (sum > std::numeric_limits<int32_t>::max()))
+    {
+        throw std::overflow_error(n.parent_group_name + "[" +
+                std::to_string(n.offset) +
+                "]: Integer accumulator sum exceeds signed 32-bit range");
+    }
+    input.current = static_cast<double>(sum);
+}
+}
+
 void sanafe::SpikingChip::process_neuron(Timestep &ts, MappedNeuron &n)
 {
     Core &c = *(n.core);
@@ -1177,6 +1279,10 @@ void sanafe::SpikingChip::process_neuron(Timestep &ts, MappedNeuron &n)
         // Read then clear the pipeline buffer entry
         input = c.timestep_buffer.at(n.mapped_offset_within_core);
         c.timestep_buffer.at(n.mapped_offset_within_core) = PipelineResult{};
+    }
+    if ((n.dendrite_hw != nullptr) && n.dendrite_hw->holds_delayed_charges)
+    {
+        add_released_charge(ts, n, input);
     }
     const std::optional<MappedConnection *> no_con{std::nullopt};
     PipelineResult pipeline_output{};

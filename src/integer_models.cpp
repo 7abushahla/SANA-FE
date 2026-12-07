@@ -3,6 +3,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <stdexcept>
@@ -57,9 +58,35 @@ sanafe::PipelineResult sanafe::IntegerCurrentBasedSynapseModel::update(
     return result;
 }
 
+void sanafe::IntegerAccumulatorModel::set_attribute_edge(const size_t synapse_address,
+        const std::string &name, const ModelAttribute &param)
+{
+    if (name != "delay")
+    {
+        return;
+    }
+    const auto delay = static_cast<uint8_t>(checked_integer(static_cast<double>(param), 0,
+            max_delay, "Integer accumulator delay"));
+    if (delay == 0U)
+    {
+        // Addresses beyond the table already have no delay.
+        if (synapse_address < delays.size())
+        {
+            delays.at(synapse_address) = 0U;
+        }
+        return;
+    }
+    if (delays.size() <= synapse_address)
+    {
+        delays.resize(synapse_address + 1, 0U);
+    }
+    delays.at(synapse_address) = delay;
+    holds_delayed_charges = true;
+}
+
 sanafe::PipelineResult sanafe::IntegerAccumulatorModel::update(
         const size_t address, const std::optional<double> current,
-        const std::optional<size_t> /*synapse_address*/, const long int timestep)
+        const std::optional<size_t> synapse_address, const long int timestep)
 {
     if (charges.size() <= address)
     {
@@ -76,13 +103,44 @@ sanafe::PipelineResult sanafe::IntegerAccumulatorModel::update(
         const int64_t input = checked_integer(current.value(),
                 std::numeric_limits<int32_t>::min(),
                 std::numeric_limits<int32_t>::max(), "Integer accumulator input");
-        const int64_t sum = charges.at(address).value_or(0) + input;
-        if (sum < std::numeric_limits<int32_t>::min() ||
-                sum > std::numeric_limits<int32_t>::max())
+        const size_t synapse = synapse_address.value_or(delays.size());
+        const uint8_t delay = (synapse < delays.size()) ? delays[synapse] : 0U;
+        if (delay > 0U)
         {
-            throw std::overflow_error("Integer accumulator sum exceeds signed 32-bit range");
+            // The charge waits for the step in which an undelayed charge would have arrived d
+            // steps later, and leaves the running sum of this step as it is.
+            if (pending.size() <= address)
+            {
+                pending.resize(address + 1);
+            }
+            const long int due = timestep + static_cast<long int>(delay);
+            std::vector<PendingCharge> &waiting = pending.at(address);
+            auto entry = std::find_if(waiting.begin(), waiting.end(),
+                    [due](const PendingCharge &p) { return p.step == due; });
+            if (entry == waiting.end())
+            {
+                waiting.push_back(PendingCharge{due, 0});
+                entry = std::prev(waiting.end());
+            }
+            const int64_t sum = entry->charge + input;
+            if (sum < std::numeric_limits<int32_t>::min() ||
+                    sum > std::numeric_limits<int32_t>::max())
+            {
+                throw std::overflow_error(
+                        "Integer accumulator delayed sum exceeds signed 32-bit range");
+            }
+            entry->charge = sum;
         }
-        charges.at(address) = sum;
+        else
+        {
+            const int64_t sum = charges.at(address).value_or(0) + input;
+            if (sum < std::numeric_limits<int32_t>::min() ||
+                    sum > std::numeric_limits<int32_t>::max())
+            {
+                throw std::overflow_error("Integer accumulator sum exceeds signed 32-bit range");
+            }
+            charges.at(address) = sum;
+        }
     }
     PipelineResult result;
     if (charges.at(address).has_value())
@@ -93,10 +151,39 @@ sanafe::PipelineResult sanafe::IntegerAccumulatorModel::update(
     return result;
 }
 
+std::optional<int64_t> sanafe::IntegerAccumulatorModel::release(
+        const size_t address, const long int step)
+{
+    if (address >= pending.size())
+    {
+        return std::nullopt;
+    }
+    std::vector<PendingCharge> &waiting = pending[address];
+    for (auto entry = waiting.begin(); entry != waiting.end(); ++entry)
+    {
+        if (entry->step == step)
+        {
+            const int64_t charge = entry->charge;
+            *entry = waiting.back();
+            waiting.pop_back();
+            return charge;
+        }
+    }
+    return std::nullopt;
+}
+
 void sanafe::IntegerAccumulatorModel::reset()
 {
     charges.assign(charges.size(), std::nullopt);
     timestamps.assign(timestamps.size(), 0L);
+    pending.clear();
+}
+
+void sanafe::IntegerAccumulatorModel::clear_delays()
+{
+    delays.clear();
+    delays.shrink_to_fit();
+    holds_delayed_charges = false;
 }
 
 void sanafe::Int24IfModel::set_attribute_neuron(const size_t address,
