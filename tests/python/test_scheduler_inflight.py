@@ -4,10 +4,9 @@ after the chip has loaded it.
 The detailed timing model keeps, per destination core, the messages that are in the network
 and removes each one once the time of the message being scheduled reaches its received
 timestamp. The pins below fix the complete output of networks that stress this bookkeeping,
-the modeled time included. They were recorded on the build of commit 0594785, before the
-bookkeeping visited only the messages that leave, and every later build must reproduce them.
-The two pins of messages blocked on links that buffer no message were recorded on the build of
-commit af3afea and reproduced on the build of commit 0594785.
+the modeled time included. The original records came from 0594785 and, for the zero-buffer
+links, af3afea. Five pins were updated when equal send times and trace placeholders began to
+use source core order. All other fields matched the original records after aligning messages.
 
 The last tests show that a run does not read the network description after ``chip.load``. A
 caller may delete it to free its memory and obtains the same output.
@@ -25,13 +24,13 @@ from sanafe.loihi2 import load_loihi2_candidate
 from test_graded_messages import (BINARY_ACROSS_TILES_DIGEST, DST, digest_of, full_payload,
                                   make_chip, run, sources)
 
-SPREAD_DETAILED_DIGEST = "19e286226f6ae1370b0a9cc0caebe4a18d52e8cc3a6a0b374e2e422572514342"
-SPREAD_SIMPLE_DIGEST = "1c90320b5e5ad0b2f45a93fd4d399fbdaac48395c69fef3a074b60a9fe8d498a"
-BURST_DIGEST = "0725091507ad9324cc37cb4d0418b07557af9b0fc53074207dab2cf35800ca6f"
+SPREAD_DETAILED_DIGEST = "462cb4b7d9c628259b1e256e2f099032513de1dc06c1a2c09e23955810f6a372"
+SPREAD_SIMPLE_DIGEST = "68005a613b315aecfe3a74265b470dc08fb369f570340dd06f1c06a787c7cfa8"
+BURST_DIGEST = "d24e6d6b2b999c23e6689cdbc83ef5322f04b721829d4fd66402a86066e344c9"
 BURST_FREE_RECEIVE_DIGEST = "bf87d8c1871ee20cce705d095e3869337d93fb1320249b152ec9bc5ef16f7229"
 OUT_OF_ORDER_DIGEST = "03be2550975cf26d7607205779de6da017071da4e72295907d2b5942fb01b66f"
-BURST_BLOCKED_DIGEST = "7d385a93b1a98f1327459c82279795e5e2353b7905488bad8d87fdaa9e74f1ed"
-UNEVEN_BURST_BLOCKED_DIGEST = "12f93707501f54d80c7d356eb371aa6ab2ec0a28df4e785eb0ddae2acbdb1c31"
+BURST_BLOCKED_DIGEST = "08de8e51d2c1c668a0a59d8c927257481be056e8f81449f904412f0cd609cc42"
+UNEVEN_BURST_BLOCKED_DIGEST = "e8f6ab6fe0bbd180b80110444a2c013f4debcbf2a2c17f81795326356115b531"
 
 
 def run_simple(chip, steps):
@@ -175,6 +174,28 @@ def test_messages_arriving_together_and_a_burst_after_silence_are_unchanged_bit_
                 for step in messages for m in step]
     assert len(earliest) > len(set(earliest))
     assert digest_of(full_payload(out)) == BURST_DIGEST
+
+
+def test_equal_send_times_reserve_receive_slots_in_source_core_order():
+    groups, edges, steps = burst_network()
+    chip, _ = make_chip(groups, edges)
+    messages = real_messages(run(chip, steps))[0]
+    first_send = min(m["send_timestamp"] for m in messages)
+    tied = [m for m in messages if m["send_timestamp"] == first_send]
+    assert len({m["dest_core_id"] for m in tied}) == 1
+    assert len({m["hops"] for m in tied}) == 1
+    assert [m["src_core_id"] for m in sorted(tied, key=lambda m: m["received_timestamp"])] == [
+        0, 1, 2, 3,
+    ]
+
+
+def test_in_memory_placeholder_trace_is_ordered_by_source_core():
+    groups, edges, steps = spread_network()
+    chip, _ = make_chip(groups, edges)
+    first_step = run_simple(chip, steps)["message_trace"][0]
+    placeholders = [m["src_core_id"] for m in first_step if m["placeholder"]]
+    assert len(placeholders) > 20
+    assert placeholders == sorted(placeholders)
 
 
 def test_messages_received_at_the_same_instant_are_unchanged_bit_for_bit():

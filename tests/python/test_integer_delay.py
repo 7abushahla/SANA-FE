@@ -5,6 +5,7 @@ A message processed in step ``s`` on a synapse of delay ``d`` reaches the soma a
 ``s + 1 + d``, whether or not any message arrives in step ``s + d``. Delay 0, or no attribute, is
 the path the accumulator took before delays existed.
 """
+import numpy as np
 import pytest
 
 import sanafe
@@ -137,3 +138,45 @@ def test_a_delay_requires_the_buffer_before_the_soma():
     chip, _, _ = delayed_chip([[3]], 1, [(0, 0, 5, 2)], arch=arch)
     with pytest.raises(ValueError, match=r"layer_0\[0\].*delay"):
         run(chip, 2)
+
+
+@pytest.mark.parametrize("load_mode", ["sparse", "bulk"])
+@pytest.mark.parametrize("delay, second_unit", [(2, True), (0, True), (2, False)])
+def test_delay_requires_one_synapse_unit_per_accumulator(load_mode, delay, second_unit):
+    arch = candidate_with([("          axon_out:\n", """            - name: another_synapse
+              attributes:
+                model: current_based_int
+                energy_process_spike: 35.5e-12
+                latency_process_spike: 0.76e-9
+          axon_out:
+""")])
+    chip, net, _ = delayed_chip([[3], [3]], 1, [], arch=arch, load=False)
+    source, first = net.groups["input"], net.groups["layer_0"]
+    second = net.create_neuron_group(
+        "layer_1", 1, log_potential=True, soma_hw_name="loihi_if_gated",
+        default_synapse_hw_name="another_synapse" if second_unit else "loihi_dense_synapse",
+        model_attributes=DST,
+    )
+    second[0].map_to_core(arch.tiles[0].cores[1])
+
+    def load():
+        if load_mode == "bulk":
+            chip.load_neurons(net)
+            at_zero = np.array([0])
+            chip.connect_bulk(source, first, at_zero, at_zero, np.array([5]),
+                              delay=np.array([delay]))
+            chip.connect_bulk(source, second, np.array([1]), at_zero, np.array([7]))
+            chip.finish_load()
+        else:
+            source.connect_neurons_sparse(first, {"weight": [5], "delay": [delay]}, [(0, 0)])
+            source.connect_neurons_sparse(second, {"weight": [7]}, [(1, 0)])
+            chip.load(net)
+
+    if delay and second_unit:
+        with pytest.raises(ValueError, match="delay.*synapse unit"):
+            load()
+    else:
+        load()
+        assert run(chip, 4)["potential_trace"] == [
+            [0, 0], [0 if delay else 15, 21], [0 if delay else 15, 21], [15, 21],
+        ]

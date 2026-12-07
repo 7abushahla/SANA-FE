@@ -180,11 +180,10 @@ public:
     //  that has a small leakage.
     bool update_every_timestep{false};
 
-    // Set by a dendrite unit that holds charges delayed past the step in which
-    //  they arrived. The chip then asks the unit for the charge released in
-    //  each step of every neuron it serves, and a unit that never sets it costs
-    //  the chip one test of this flag per neuron and step.
-    bool holds_delayed_charges{false};
+    [[nodiscard]] bool has_delayed_charges() const noexcept
+    {
+        return holds_delayed_charges;
+    }
 
     static inline const std::unordered_map<std::string, std::string> framework_attributes{
             {"force_update", "(bool) Force updates every time-step."},
@@ -212,6 +211,9 @@ public:
     };
 
 protected:
+    // Used by the integer accumulator to request a release on each step.
+    bool holds_delayed_charges{false};
+
     std::unordered_map<std::string, std::string> supported_attributes{framework_attributes};
 
     InputInterfaceFunc process_input_fn;

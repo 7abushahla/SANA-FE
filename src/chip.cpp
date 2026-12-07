@@ -179,7 +179,16 @@ void sanafe::SpikingChip::load(const SpikingNetwork &net, const bool overwrite)
     }
     map_neurons(net);
     map_connections(net);
-    record_hw_in_use();
+    try
+    {
+        record_hw_in_use();
+    }
+    catch (const std::invalid_argument &)
+    {
+        // A refused delay mapping must not be available to simulate.
+        clear_hw();
+        throw;
+    }
 }
 
 void sanafe::SpikingChip::load_neurons(const SpikingNetwork &net)
@@ -484,6 +493,7 @@ void sanafe::SpikingChip::clear_hw()
             core.axons_in.clear();
             core.axons_out.clear();
             core.connections_in.clear();
+            core.pipeline_hw_in_use.clear();
 
             mapped_tiles = 0UL;
             mapped_cores = 0UL;
@@ -1180,7 +1190,8 @@ namespace
 //  on the message path. The release adds no energy and no latency, since each synaptic event was
 //  charged when its message arrived.
 void add_released_charge(
-        const sanafe::Timestep &ts, sanafe::MappedNeuron &n, sanafe::PipelineResult &input)
+        const sanafe::Timestep &ts, const sanafe::MappedNeuron &n,
+        sanafe::IntegerAccumulatorModel &accumulator, sanafe::PipelineResult &input)
 {
     if (n.core->pipeline_config.buffer_position != sanafe::buffer_before_soma_unit)
     {
@@ -1189,11 +1200,8 @@ void add_released_charge(
                 "]: A delayed synapse requires the time-step buffer before the "
                 "soma unit");
     }
-    // Only IntegerAccumulatorModel sets holds_delayed_charges.
-    auto *accumulator =
-            static_cast<sanafe::IntegerAccumulatorModel *>(n.dendrite_hw);
     const std::optional<int64_t> released =
-            accumulator->release(n.mapped_dendrite_hw_address, ts.timestep - 1);
+            accumulator.release(n.mapped_dendrite_hw_address, ts.timestep - 1);
     if (!released.has_value())
     {
         return;
@@ -1280,9 +1288,12 @@ void sanafe::SpikingChip::process_neuron(Timestep &ts, MappedNeuron &n)
         input = c.timestep_buffer.at(n.mapped_offset_within_core);
         c.timestep_buffer.at(n.mapped_offset_within_core) = PipelineResult{};
     }
-    if ((n.dendrite_hw != nullptr) && n.dendrite_hw->holds_delayed_charges)
+    if ((n.dendrite_hw != nullptr) && n.dendrite_hw->has_delayed_charges())
     {
-        add_released_charge(ts, n, input);
+        if (auto *accumulator = dynamic_cast<IntegerAccumulatorModel *>(n.dendrite_hw))
+        {
+            add_released_charge(ts, n, *accumulator, input);
+        }
     }
     const std::optional<MappedConnection *> no_con{std::nullopt};
     PipelineResult pipeline_output{};

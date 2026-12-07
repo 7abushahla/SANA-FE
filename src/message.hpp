@@ -76,6 +76,8 @@ public:
 class CompareMessagesByID // Used by chip to sort message traces
 {
 public:
+    // File traces put placeholders last. In-memory traces put them first.
+    bool placeholders_first{false};
     bool operator()(const Message &first, const Message &second) const noexcept;
 };
 

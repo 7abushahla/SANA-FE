@@ -49,6 +49,25 @@ void sanafe::Core::update_hw_in_use()
     std::vector<std::reference_wrapper<PipelineUnit>> hw_list;
     for (const auto &hw : pipeline_hw)
     {
+        if (hw->has_delayed_charges() && dynamic_cast<IntegerAccumulatorModel *>(hw.get()))
+        {
+            // Synapse addresses restart at zero on each unit. A delayed
+            // accumulator has only one table indexed by those addresses.
+            const PipelineUnit *synapse = nullptr;
+            for (const MappedConnection *connection : connections_in)
+            {
+                if (connection->post_neuron->dendrite_hw != hw.get())
+                {
+                    continue;
+                }
+                if ((synapse != nullptr) && (synapse != connection->synapse_hw))
+                {
+                    throw std::invalid_argument("Core " + std::to_string(id) +
+                            ": a delay requires a single synapse unit feeding " + hw->name);
+                }
+                synapse = connection->synapse_hw;
+            }
+        }
         if (hw->is_used)
         {
             hw_list.emplace_back(*hw);

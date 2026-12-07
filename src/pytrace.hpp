@@ -333,11 +333,10 @@ public:
                 timestep_messages.emplace_back(m);
             }
         }
-        // Sort messages in message order, starting at lowest mid first
+        // Keep placeholders first, followed by real messages in ID order.
+        const sanafe::CompareMessagesByID order{true};
         std::sort(timestep_messages.begin(), timestep_messages.end(),
-                [](const sanafe::Message &left, const sanafe::Message &right) {
-                    return left.mid < right.mid;
-                });
+                order);
         data.emplace_back(std::move(timestep_messages));
     }
     pybind11::object get_python_object() const override

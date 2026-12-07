@@ -61,31 +61,24 @@ sanafe::Message::Message(const long int id, const SpikingChip &hw,
 bool sanafe::CompareMessagesBySentTime::operator()(
         const Message &first, const Message &second) const noexcept
 {
+    // The queue holds at most one head message per source core.
+    if (first.sent_timestamp == second.sent_timestamp)
+    {
+        return first.src_core_id > second.src_core_id;
+    }
     return first.sent_timestamp > second.sent_timestamp;
 }
 
-// Sort messages in message order, starting at lowest mid first. The only
-//  caveat is placeholder messages (id=-1), indicating processing after the last
-//  message is sent. They should therefore be placed at the end of the trace.
 bool sanafe::CompareMessagesByID::operator()(
         const Message &first, const Message &second) const noexcept
 {
-    // If both are placeholders, they're equivalent
-    //  (use mid for tie-breaking)
     if (first.placeholder && second.placeholder)
     {
-        return first.mid < second.mid;
+        return first.src_core_id < second.src_core_id;
     }
-    // Placeholders go to the end
-    //  (non-placeholder < placeholder)
-    if (first.placeholder)
+    if (first.placeholder != second.placeholder)
     {
-        return false; // left goes after right
+        return first.placeholder == placeholders_first;
     }
-    if (second.placeholder)
-    {
-        return true; // left goes before right
-    }
-    // Both are normal messages, sort by mid
     return first.mid < second.mid;
 }
