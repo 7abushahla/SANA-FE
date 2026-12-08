@@ -70,10 +70,14 @@ WORD_BITS = 64
 
 DAVIES_2022 = ("M. Davies, \"New tools for a new era of neuromorphic computing,\" NICE 2022 keynote, "
                "https://flagship.kip.uni-heidelberg.de/jss/HBPm?m=displayPresentation&mEID=8950&mI=235")
-TIMCHECK = ("J. Timcheck, A. Pierro and S. B. Shrestha, arXiv:2601.10035v2, " + RUNTIME_PAPER)
+TIMCHECK = ("J. Timcheck, A. Pierro, and S. B. Shrestha, \"A compute and communication runtime model "
+            "for Loihi 2,\" arXiv:2601.10035v2, " + RUNTIME_PAPER)
 KHACEF_2026 = ("L. Khacef et al., \"Privacy-preserving fall detection with Sony IMX636 and Intel "
                "Loihi 2,\" NICE 2026 slides, "
                "https://flagship.kip.uni-heidelberg.de/jss/HBPm?m=displayPresentation&mI=282&mEID=10192")
+KHACEF_PAPER = ("L. Khacef et al., \"Privacy-preserving fall detection at the edge using Sony IMX636 "
+                "event-based vision sensor and Intel Loihi 2 neuromorphic processor,\" arXiv:2511.22554 "
+                "(NICE 2026), https://arxiv.org/abs/2511.22554")
 READING_CHECK = "exa-results/loihi2-runtime-model-reading-check-2026-12-07.md"
 REFRESH = "exa-results/loihi2-public-measurements-refresh-2026-12-07.md"
 FIT_REPORT = "SANA-FE-thesis/calibration/fit/REPORT.md"
@@ -136,10 +140,12 @@ COEFFICIENTS_V2 = {
         f"({REFRESH}, C1, and {READING_CHECK}, Section 8)", "printed"),
     "t_so_davies": _entry(
         0.66e-9, "s per synaptic operation", DAVIES_2022,
-        f"slide 16, \"Synaptic Op time (ns) 4.0 0.66\" ({REFRESH}, C1)", "printed"),
+        f"slide 16, \"Synaptic Op time (ns) 4.0 0.66\" (Loihi 1, Loihi 2) ({REFRESH}, C1, and "
+        f"{READING_CHECK}, Section 8)", "printed"),
     "barrier_davies": _entry(
         0.19e-6, "s per step", DAVIES_2022,
-        f"slide 16, \"Minimum timestep (us) 1.57 0.19\" ({REFRESH}, C1)", "printed"),
+        f"slide 16, \"Minimum timestep (us) 1.57 0.19\" (Loihi 1, Loihi 2) ({REFRESH}, C1, and "
+        f"{READING_CHECK}, Section 8)", "printed"),
     # Time, the sensitivities of the link and the barrier table.
     "link_bps_decimal": _entry(
         8.42e9, "bit/s", TIMCHECK,
@@ -192,11 +198,12 @@ COEFFICIENTS_V2 = {
     # Energy of the envelope, applied after the run.
     "energy_update_printed": _entry(
         56e-12, "J per neuron update", DAVIES_2022,
-        f"slide 16, \"Neuron update energy 70 / 56 pJ\" (Loihi 1, Loihi 2), early silicon whose "
-        f"revision the slide does not state ({REFRESH}, C1)", "printed"),
+        f"slide 16, chip measurements, neuron update energy 70 pJ on Loihi 1 and 56 pJ on Loihi 2, "
+        f"early silicon whose revision the slide does not state ({REFRESH}, C1)", "printed"),
     "energy_synop_printed": _entry(
         7.8e-12, "J per synaptic operation", DAVIES_2022,
-        f"slide 16, \"Synaptic Op energy 21 / 7.8 pJ\" ({REFRESH}, C1). Khacef et al. print 8 to "
+        f"slide 16, chip measurements, synaptic operation energy 21 pJ on Loihi 1 and 7.8 pJ on "
+        f"Loihi 2 ({REFRESH}, C1). Khacef et al. print 8 to "
         f"12 pJ (\"8-12 pW/(SynOp/s)\", slide 21, {REFRESH}, C2), which agrees", "printed",
         corroborated_by=KHACEF_2026),
     "energy_scale_high": _entry(
@@ -236,10 +243,11 @@ COEFFICIENTS_V2 = {
         f"{FIT_REPORT}, \"Static power\", per-chip constant, group weighting of 9 chip-scope rows, "
         f"held-out error 44.6 percent", "fitted on a named source"),
     "static_power_per_core": _entry(
-        0.847e-3, "W per used core", KHACEF_2026,
-        f"the 3 core-scope rows of ledger record khacef2026falldetection-v3 (Kapoho Point, N3C1, "
-        f"61, 80 and 99 cores), {FIT_REPORT}, \"Static power\", per-core coefficient, with no "
-        f"held-out error possible ({REFRESH}, D3)", "fitted on a named source"),
+        0.847e-3, "W per used core", KHACEF_PAPER,
+        f"Table II (Section IV-C), Static column, the rows at 61, 80 and 99 cores (Kapoho Point, "
+        f"N3C1), held as the core-scope rows of ledger record khacef2026falldetection-v3 and fitted "
+        f"in {FIT_REPORT}, \"Static power\", per-core coefficient, with no held-out error possible "
+        f"({REFRESH}, D3)", "fitted on a named source"),
 }
 
 RATE_SET_COEFFICIENTS = {
