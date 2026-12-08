@@ -346,9 +346,9 @@
         "S17 Davies 2018, IEEE Micro, pp. 86-93 and 96",
         "S01 brief, New Functionality",
         "S01 brief, Capacity Improvements",
-        "S02 Orchard, background.tex 32-42"
+        "S02 Orchard, background.tex 22-27 and 51"
       ],
-      "verdict": "A neuron sums the synapse lists of every connection into it, whatever their encoding, in the documented architecture of Loihi, including a convolutional template beside a second connection into the same neurons, and Loihi 2 keeps that base architecture and adds convolutional connections. This is the waiting merge of every residual network. It has not run on Loihi 2 in a public deployment, and it rests on the new convolution encoding sharing the base architecture."
+      "verdict": "A neuron sums the synapse lists of every connection into it in the documented architecture of Loihi, each list in a compressed form of its own, and Loihi 2 keeps that base architecture and its encodings and adds convolutional connections. This is the waiting merge of every residual network. That lists of different kinds share one neuron is derived from Intel's description of Loihi, not shown. It has not run on Loihi 2 in a public deployment, and it rests on the new convolution encoding sharing the base architecture."
     },
     "delayed_connection_into_a_convolution_target": {
       "class": "documented",
