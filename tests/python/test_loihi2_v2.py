@@ -232,3 +232,186 @@ def test_the_barrier_shape_is_the_loihi1_table_and_the_v1_table_agrees():
     assert set(v1) == set(shape["value"])
     for key, seconds in v1.items():
         assert seconds == pytest.approx(shape["value"][key] / 9, rel=1e-4)
+
+
+# Named re-simulation profiles and the crossing band.
+
+def test_named_profiles_load_and_differ():
+    prints = {n: V.profile_identity(n, V.NetworkTerms(8, 0.3), 1, None)["fingerprint"] for n in V.NAMED_PROFILES}
+    assert len(set(prints.values())) == len(prints)
+
+
+def test_crossing_band_ends_on_two_chips():
+    from sanafe.loihi2_chips import CROSSING_FACTOR_BAND, chip_layout
+    for f in CROSSING_FACTOR_BAND:
+        arch = V.load_loihi2_v2("nominal", V.NetworkTerms(8, 0.0), 2, f)
+        assert chip_layout(arch)["chips"] == 2
+        assert chip_layout(arch)["latency_chip_crossing"] == pytest.approx(f * 32 / 9.05e9)   # link part only
+
+
+def test_unknown_profile_refused():
+    with pytest.raises(KeyError):
+        V.load_loihi2_v2("corner", V.NetworkTerms(8, 0.0))
+
+
+# Beyond the brief: the named settings, the crossing of every profile, the identity.
+
+def test_named_profiles_are_the_five_settings():
+    assert {name: tuple(vars(s).values()) for name, s in V.NAMED_PROFILES.items()} == {
+        "nominal": ("timcheck", "per_message", "overlapped_upper", 1.0, 32, 9.05e9),
+        "fast": ("timcheck", "plain", "overlapped_lower", 1.0, 32, 9.05e9),
+        "slow": ("davies", "per_neuron", "overlapped_upper", 2.0, 32, 9.05e9),
+        "added_sensitivity": ("timcheck", "per_message", "added", 1.0, 32, 9.05e9),
+        "link_slow": ("timcheck", "per_message", "overlapped_upper", 1.0, 32, 8.42e9),
+    }
+    assert all(isinstance(s, V.Setting) for s in V.NAMED_PROFILES.values())
+
+
+def test_named_link_values_are_the_coefficients():
+    c = {name: entry["value"] for name, entry in V.COEFFICIENTS_V2.items()}
+    for name, s in V.NAMED_PROFILES.items():
+        assert s.packet_bits == c["packet_bits"], name
+        assert s.link_bps == (c["link_bps_decimal"] if name == "link_slow" else c["link_bps"]), name
+
+
+def test_one_chip_is_the_generated_text(tmp_path):
+    from sanafe.loihi2 import architecture_fingerprint
+    from sanafe.loihi2_chips import chip_layout
+    terms = V.NetworkTerms(8, 0.3)
+    for name, s in V.NAMED_PROFILES.items():
+        arch = V.load_loihi2_v2(name, terms)
+        layout = chip_layout(arch)
+        assert layout["chips"] == 1 and layout["chip_width"] is None
+        assert layout["latency_chip_crossing"] == 0.0
+        path = tmp_path / f"{name}.yaml"
+        path.write_text(V.profile_v2_text(s, terms))
+        assert architecture_fingerprint(arch) == architecture_fingerprint(sanafe.load_arch(str(path))), name
+
+
+@pytest.mark.parametrize("name", ["added_sensitivity", "fast", "link_slow", "nominal", "slow"])
+def test_crossing_is_the_band_times_the_link_part_of_every_profile(name):
+    """The receive cost of v2 carries the read term, which a crossing does not: a crossing is the
+    factor times the link part, packet_bits / link_bps of the setting, as in v1."""
+    from sanafe.loihi2_chips import CROSSING_FACTOR_BAND, chip_layout
+    s = V.NAMED_PROFILES[name]
+    terms = V.NetworkTerms(8, 0.3)
+    receive = value(V.profile_v2_text(s, terms), "latency_message_in")[0]
+    assert receive > s.packet_bits / s.link_bps
+    for f in CROSSING_FACTOR_BAND:
+        for chips in (2, 4):
+            layout = chip_layout(V.load_loihi2_v2(name, terms, chips, f))
+            assert layout["chips"] == chips
+            assert layout["latency_chip_crossing"] == pytest.approx(f * s.packet_bits / s.link_bps, rel=1e-12)
+    assert chip_layout(V.load_loihi2_v2("link_slow", terms, 2, 7.5))["latency_chip_crossing"] == \
+        pytest.approx(7.5 * 32 / 8.42e9, rel=1e-12)
+
+
+def test_several_chips_without_a_factor_have_no_crossing_latency():
+    from sanafe.loihi2_chips import chip_layout
+    layout = chip_layout(V.load_loihi2_v2("nominal", V.NetworkTerms(8, 0.0), 2))
+    assert layout["chips"] == 2 and layout["latency_chip_crossing"] == 0.0
+
+
+def test_a_factor_on_one_chip_is_dropped_as_the_driver_does():
+    """One chip has no boundary. As the v1 driver (architecture_for) does, the factor is not
+    applied, and the identity records the factor applied, None."""
+    from sanafe.loihi2 import architecture_fingerprint
+    terms = V.NetworkTerms(8, 0.0)
+    assert architecture_fingerprint(V.load_loihi2_v2("nominal", terms, 1, 7.5)) == \
+        architecture_fingerprint(V.load_loihi2_v2("nominal", terms, 1, None))
+    assert V.profile_identity("nominal", terms, 1, 7.5) == V.profile_identity("nominal", terms, 1, None)
+    assert V.profile_identity("nominal", terms, 1, 7.5)["crossing_factor"] is None
+
+
+@pytest.mark.parametrize("factor", [0.0, -7.5, float("nan"), float("inf"), True, "7.5"])
+def test_an_invalid_factor_is_refused(factor):
+    with pytest.raises(ValueError):
+        V.load_loihi2_v2("nominal", V.NetworkTerms(8, 0.0), 2, factor)
+
+
+@pytest.mark.parametrize("chips", [0, -1, 2.0, True])
+def test_an_invalid_chip_count_is_refused(chips):
+    with pytest.raises(ValueError):
+        V.load_loihi2_v2("nominal", V.NetworkTerms(8, 0.0), chips, None)
+
+
+def test_network_terms_must_be_given_as_such():
+    with pytest.raises(ValueError):
+        V.load_loihi2_v2("nominal", (8, 0.0))
+
+
+def test_identity_keys_and_values():
+    import json
+    from sanafe.loihi2 import architecture_fingerprint
+    terms = V.NetworkTerms(8, 0.3)
+    identity = V.profile_identity("link_slow", terms, 2, 30.0)
+    assert set(identity) == {"profile", "version", "setting", "network", "fingerprint", "crossing_factor"}
+    assert identity["profile"] == "link_slow" and identity["version"] == V.PROFILE_VERSION == 2
+    assert identity["setting"] == dict(rates="timcheck", read_rule="per_message", form="overlapped_upper",
+                                       program=1.0, packet_bits=32, link_bps=8.42e9)
+    assert identity["network"] == dict(bits=8, rounding=0.3)
+    assert identity["crossing_factor"] == 30.0
+    assert identity["fingerprint"] == architecture_fingerprint(V.load_loihi2_v2("link_slow", terms, 2, 30.0))
+    assert re.fullmatch(r"[0-9a-f]{64}", identity["fingerprint"])
+    assert json.loads(json.dumps(identity)) == identity
+    assert identity["fingerprint"] != "a30997364736668b9b2bb7639c561d808a37ac63bd5a164cd274695d5bc0a849"
+
+
+def test_identity_unknown_profile_refused():
+    with pytest.raises(KeyError):
+        V.profile_identity("corner", V.NetworkTerms(8, 0.0), 1, None)
+
+
+def _name(arch):
+    return arch.configuration()["name"]
+
+
+def test_identity_differs_where_the_name_does_not():
+    """The architecture name does not carry the link bandwidth, the packet width, the stored width
+    or the rounding, so an identity keys on the fingerprint and the full setting."""
+    terms = V.NetworkTerms(8, 0.3)
+    # Link bandwidth: nominal and link_slow share a name, not an identity.
+    assert _name(V.load_loihi2_v2("nominal", terms)) == _name(V.load_loihi2_v2("link_slow", terms))
+    a, b = V.profile_identity("nominal", terms, 1, None), V.profile_identity("link_slow", terms, 1, None)
+    assert a != b and a["fingerprint"] != b["fingerprint"] and a["setting"] != b["setting"]
+    # Rounding: one name, two identities.
+    c = V.profile_identity("nominal", V.NetworkTerms(8, 0.0), 1, None)
+    assert _name(V.load_loihi2_v2("nominal", V.NetworkTerms(8, 0.0))) == \
+        _name(V.load_loihi2_v2("nominal", terms))
+    assert c != a and c["fingerprint"] != a["fingerprint"]
+
+
+def test_identity_differs_in_packet_width(monkeypatch):
+    narrow = V.Setting("timcheck", "per_message", "overlapped_upper", 1.0, 26, 9.05e9)
+    monkeypatch.setitem(V.NAMED_PROFILES, "narrow", narrow)
+    terms = V.NetworkTerms(8, 0.3)
+    assert _name(V.load_loihi2_v2("narrow", terms)) == _name(V.load_loihi2_v2("nominal", terms))
+    a, b = V.profile_identity("nominal", terms, 2, 7.5), V.profile_identity("narrow", terms, 2, 7.5)
+    assert a != b and a["fingerprint"] != b["fingerprint"] and a["setting"]["packet_bits"] == 32 \
+        and b["setting"]["packet_bits"] == 26
+
+
+def test_identity_differs_where_the_fingerprint_does_not():
+    """Under the upper overlapped profile a synapse costs T_SO at every width up to 8 bits, so the
+    texts of 4-bit and 8-bit weights load to one fingerprint. The identity still tells them apart."""
+    a = V.profile_identity("nominal", V.NetworkTerms(4, 0.3), 1, None)
+    b = V.profile_identity("nominal", V.NetworkTerms(8, 0.3), 1, None)
+    assert a["fingerprint"] == b["fingerprint"]
+    assert a != b and a["network"]["bits"] == 4 and b["network"]["bits"] == 8
+
+
+def test_identity_differs_in_chips_and_factor():
+    terms = V.NetworkTerms(8, 0.0)
+    prints = {V.profile_identity("nominal", terms, n, f)["fingerprint"]
+              for n, f in ((1, None), (2, None), (2, 7.5), (2, 30.0), (4, 7.5))}
+    assert len(prints) == 5
+
+
+def test_v1_is_unchanged_by_the_named_profiles():
+    from sanafe.loihi2 import architecture_fingerprint, load_loihi2_candidate
+    before = candidate_text()
+    for name in V.NAMED_PROFILES:
+        V.load_loihi2_v2(name, V.NetworkTerms(8, 0.3), 2, 7.5)
+    assert candidate_text() == before
+    assert architecture_fingerprint(load_loihi2_candidate()) == \
+        "a30997364736668b9b2bb7639c561d808a37ac63bd5a164cd274695d5bc0a849"

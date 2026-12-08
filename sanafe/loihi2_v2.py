@@ -50,16 +50,48 @@ Energies, hop costs and message-out costs keep their v1 values. Every energy of 
 replaced after the run by the envelope, which a comment at the head of the text states. Values
 are written with ``repr`` of the float. Each replaced line carries a comment marked ``v2`` with
 its formula, and the comments of the v1 text below the header describe v1.
+
+The named profiles
+------------------
+Estimator B under a reading other than the nominal one needs a run, so the settings it runs at
+are named in ``NAMED_PROFILES``. ``nominal`` is the Timcheck rates, one extra read per message
+and the upper overlapped profile, the reading closest to the compiler account. ``fast`` (Timcheck,
+plain rule, lower overlapped profile) and ``slow`` (Davies, per-neuron rule, upper overlapped
+profile, program twice the update time) are the two corners of B. ``added_sensitivity`` is the
+nominal reading under the added form, and ``link_slow`` the nominal reading at the decimal link
+bandwidth, both sensitivities outside the main band. The packet width and the link bandwidth
+are those of the entries ``packet_bits``, ``link_bps`` and ``link_bps_decimal``. B maps nonzero
+lists only, so a setting names no storage, and the slow corner, which the design states on full
+lists, runs on nonzero lists.
+
+``load_loihi2_v2(name, network, n_chips, crossing_factor)`` loads the text of the named setting
+through ``sanafe.loihi2_chips.load_loihi2_multichip``. One chip loads the text unchanged. Over
+several chips the crossing stays the factor times the link part of the receive cost,
+``packet_bits / link_bps`` of the setting, as in v1, where the receive cost was the link part
+alone. The v2 receive cost also carries the read term, so the builder is given the effective
+factor ``crossing_factor * (packet_bits / link_bps) / latency_message_in``, and the name suffix
+``_x<factor>`` that the builder writes is that effective factor, not the factor of the band. A
+factor on one chip, which has no boundary, is not applied, as the v1 driver does. An unknown
+name raises ``KeyError``, an invalid chip count or factor ``ValueError``.
+
+The architecture name does not carry the packet width, the link bandwidth, the stored width or
+the rounding, and two texts that differ only in a comment, such as 4-bit and 8-bit weights under
+the upper overlapped profile, where a synapse costs T_SO at either width, load to one
+fingerprint. A v2 profile is therefore identified by ``profile_identity``, which holds the name,
+the version, the full setting, the network terms, the fingerprint of the loaded architecture
+(``sanafe.loihi2.architecture_fingerprint``) and the crossing factor applied, never by the name
+alone.
 """
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 import math
 from numbers import Integral, Real
 import re
 
 import yaml
 
-from sanafe.loihi2 import INTEL_BRIEF, LOIHI1_COSTS, RUNTIME_PAPER
-from sanafe.loihi2_chips import CROSSING_FACTOR_BAND, CROSSING_FACTOR_SOURCES, candidate_text
+from sanafe.loihi2 import INTEL_BRIEF, LOIHI1_COSTS, RUNTIME_PAPER, architecture_fingerprint
+from sanafe.loihi2_chips import (CROSSING_FACTOR_BAND, CROSSING_FACTOR_SOURCES, candidate_text,
+                                 crossing_seconds, load_loihi2_multichip)
 
 PROFILE_VERSION = 2
 STATUSES = ("measured", "printed", "derived", "fitted on a named source", "inherited")
@@ -476,3 +508,61 @@ def _check(text, values, table):
                                          f"of {key}")
     if sync_table(text) != table:
         raise ValueError("The latency_sync table of the generated text is not the scaled table")
+
+
+_PACKET_BITS = COEFFICIENTS_V2["packet_bits"]["value"]
+_LINK_BPS = COEFFICIENTS_V2["link_bps"]["value"]
+_LINK_BPS_DECIMAL = COEFFICIENTS_V2["link_bps_decimal"]["value"]
+
+NAMED_PROFILES = {
+    "nominal": Setting("timcheck", "per_message", "overlapped_upper", 1.0, _PACKET_BITS, _LINK_BPS),
+    "fast": Setting("timcheck", "plain", "overlapped_lower", 1.0, _PACKET_BITS, _LINK_BPS),
+    "slow": Setting("davies", "per_neuron", "overlapped_upper", 2.0, _PACKET_BITS, _LINK_BPS),
+    "added_sensitivity": Setting("timcheck", "per_message", "added", 1.0, _PACKET_BITS, _LINK_BPS),
+    "link_slow": Setting("timcheck", "per_message", "overlapped_upper", 1.0, _PACKET_BITS,
+                         _LINK_BPS_DECIMAL),
+}
+
+
+def _named(name):
+    try:
+        return NAMED_PROFILES[name]
+    except (KeyError, TypeError):
+        raise KeyError(f"profile {name!r} is not one of {tuple(NAMED_PROFILES)}") from None
+
+
+def _applied_factor(n_chips, crossing_factor):
+    """The factor of the band applied to ``n_chips`` chips, ``None`` on one chip or without one."""
+    if crossing_factor is None:
+        return None
+    factor = _real(crossing_factor, "crossing_factor")
+    return factor if n_chips > 1 else None
+
+
+def load_loihi2_v2(name, network, n_chips=1, crossing_factor=None):
+    """The architecture of the named profile ``name`` (``NAMED_PROFILES``) under ``network``, on
+    ``n_chips`` chips in a row, with a crossing of ``crossing_factor`` times the link part of the
+    receive cost, ``packet_bits / link_bps`` of the setting. The builder is given the effective
+    factor ``crossing_factor * (packet_bits / link_bps) / latency_message_in``. A factor on one
+    chip is not applied. An unknown name raises ``KeyError``, a chip count that is not an
+    integer of at least 1 or a factor that is not a finite number above zero ``ValueError``."""
+    setting = _named(name)
+    text = profile_v2_text(setting, network)
+    n = _integer(n_chips, "n_chips", 1)
+    factor = _applied_factor(n, crossing_factor)
+    effective = None
+    if factor is not None:
+        effective = factor * (setting.packet_bits / setting.link_bps) / crossing_seconds(1.0, text)
+    return load_loihi2_multichip(n, effective, text=text)
+
+
+def profile_identity(name, network, n_chips, crossing_factor):
+    """What identifies a v2 profile in a record: ``profile`` (the name), ``version``
+    (``PROFILE_VERSION``), ``setting`` and ``network`` (every field), ``fingerprint`` (of the
+    architecture ``load_loihi2_v2`` loads, by ``sanafe.loihi2.architecture_fingerprint``) and
+    ``crossing_factor`` (the factor applied, ``None`` on one chip or without one). The values are
+    those of JSON. The architecture name is not part of it, since it does not name every field."""
+    arch = load_loihi2_v2(name, network, n_chips, crossing_factor)
+    return dict(profile=name, version=PROFILE_VERSION, setting=asdict(_named(name)),
+                network=asdict(network), fingerprint=architecture_fingerprint(arch),
+                crossing_factor=_applied_factor(n_chips, crossing_factor))
