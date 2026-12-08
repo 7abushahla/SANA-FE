@@ -1,0 +1,379 @@
+{
+  "version": 1,
+  "evidence": "exa-results/loihi2-chip-contract-sources-2026-12-09.md of the Thesis repository holds every source key below with its quotation and place",
+  "limits": {
+    "graded_payload_bits": {
+      "value": 24,
+      "unit": "bits of a graded spike payload, signed two's complement",
+      "class": "assumed",
+      "sources": [
+        "S03 Shrestha, SpikingNeurons.tex 23",
+        "S03 Shrestha, Applications.tex 65-70, 135-137, 150, 182",
+        "S07 Meyer, background.tex 31-33, neuromorphicSSM.tex 21-24, results.tex 49, 100",
+        "S10 lava-dl pilotnet_sdnn/utils.py 128-216",
+        "S01 brief, New Functionality"
+      ],
+      "other_reading": 16,
+      "note": "Intel deployments ran signed 24-bit payloads and decode the output as signed 24 bits, which ranks above the documents. The other reading is the 16 bits of 'the maximum precision supported by Loihi 2' (Shrestha et al., PilotNet SDNN) and of the released encoder. The brief documents a 32-bit payload field. The readout of the output population is a payload of this width."
+    },
+    "accumulator_bits": {
+      "value": 24,
+      "unit": "bits of the per-step dendritic accumulator of graded or binary input, signed",
+      "class": "assumed",
+      "sources": [
+        "S09 Lava conv/models.py 17-79, conv/utils.py 67-84",
+        "S06 Abreu, lines 153, 211, 220, 379-392",
+        "S12 earlier record 2026-11-18 neuron program",
+        "S09 Lava dense/models.py 57-108"
+      ],
+      "other_reading": 16,
+      "note": "No Intel source states the width. Lava's fixed-point convolution wraps its graded output at 24 bits and its sigma-delta and graded models take 24-bit input. The other reading is the 16 bits that Lava's bit-accurate Dense and LIF declare without enforcing them. Whether the hardware wraps or saturates is not documented."
+    },
+    "state_bits": {
+      "value": 24,
+      "unit": "bits of a neuron state word, signed",
+      "class": "demonstrated",
+      "sources": [
+        "S07 Meyer, background.tex 31-33, neuromorphicSSM.tex 21-24, results.tex 49, 100",
+        "S12 earlier record 2026-11-18 neuron program"
+      ],
+      "other_reading": null,
+      "note": "24-bit neuron state on silicon in S4D (Intel), NeuroFEM, the spiking PINN and LCA. State entries are 64 bits holding 8, 16 or 24-bit variables (Uludag et al., through the earlier record F1.20)."
+    },
+    "weight_mantissa_bits": {
+      "value": 8,
+      "unit": "bits of a stored synaptic weight, sign included (the netlist keeps |m| <= 127)",
+      "class": "demonstrated",
+      "sources": [
+        "S05 Timcheck, lines 17-18, 165-180, 292, 315, 332, 388",
+        "S06 Abreu, lines 153, 211, 220, 379-392",
+        "S07 Meyer, background.tex 31-33, neuromorphicSSM.tex 21-24, results.tex 49, 100"
+      ],
+      "other_reading": null,
+      "note": "'8-bit weights, the maximum weight size on Loihi 2' (Timcheck et al.). Wang et al. ran 9-bit weights with one sign bit, which per-connection sign modes give within 8 magnitude bits. Wider weights are parallel synapses with different exponents."
+    },
+    "weight_exponent_min": {
+      "value": -7,
+      "unit": "netlist exponent e of a weight m * 2**e, equal to Lava's weight_exp + 1 under stored weights 2m (rule R7), one exponent per connection",
+      "class": "assumed",
+      "sources": [
+        "S11 NxSDK nx_backend.py 52-53, dnn_layers.py 923",
+        "S09 Lava dense/models.py 57-108",
+        "S13 earlier record 2026-11-18 input and bias"
+      ],
+      "other_reading": -8,
+      "note": "No Loihi 2 range is public. The main reading carries Loihi 1's register range of -8 to 7 (Intel NxSDK), shifted by the factor of two of Lava's mixed-sign weights. The other reading takes the register as e directly. The one lower bound of the contract."
+    },
+    "weight_exponent_max": {
+      "value": 8,
+      "unit": "netlist exponent e of a weight m * 2**e, equal to Lava's weight_exp + 1 under stored weights 2m (rule R7), one exponent per connection",
+      "class": "assumed",
+      "sources": [
+        "S11 NxSDK nx_backend.py 52-53, dnn_layers.py 923",
+        "S09 Lava dense/models.py 57-108",
+        "S13 earlier record 2026-11-18 input and bias"
+      ],
+      "other_reading": 7,
+      "note": "Loihi 1's maximum of 7 as Lava's weight_exp is 8 in the netlist's e, so the gain terms of the netlist (0 <= e <= 8) fit the main reading. Under the other reading a term at e = 8 does not fit, and the preflight lists it."
+    },
+    "delay_max": {
+      "value": 63,
+      "unit": "ticks in the netlist's convention (1 is the next update), equal to Lava's delay + 1",
+      "class": "assumed",
+      "sources": [
+        "S10 lava-dl netx/utils.py 80-184",
+        "S10 lava-dl netx/blocks/process.py 140-180, 419-470",
+        "S10 lava-dl netx/hdf5.py 425-448, 523-542",
+        "S09 Lava dense/process.py 189-279, dense/models.py 293-334"
+      ],
+      "other_reading": 64,
+      "note": "lava-dl limits a delay to 62 ('Max delay exceeded limit of 62', max_delay=62), Lava's bit-accurate DelayDense to 63 ('Loihi 2 has a maximum of 6 bits for delays'). The smaller is the main reading. Delays are documented on dense and sparse connections only, no public Intel code builds a delayed convolution."
+    },
+    "neurons_per_core": {
+      "value": 4095,
+      "unit": "neurons per core",
+      "class": "assumed",
+      "sources": [
+        "S10 lava-dl yolo_kp/run.ipynb cell 23",
+        "S05 Timcheck, lines 17-18, 165-180, 292, 315, 332, 388",
+        "S01 brief, Figure 1",
+        "S02 Orchard, background.tex 32-42",
+        "S03 Shrestha, Loihi2.tex 15 and 24"
+      ],
+      "other_reading": 8192,
+      "note": "Intel's compiler prints neuron utilization against 4,095 per core and Intel's single-core characterization runs 4,095 neurons. The brief and four Intel-authored papers give up to 8,192, Shrestha et al. 8,190. A custom program holds at most the smaller of this value and the neuron memory per core over its bytes per neuron."
+    },
+    "neuron_memory_bytes_per_core": {
+      "value": 32768,
+      "unit": "bytes of neuron memory per core",
+      "class": "assumed",
+      "sources": [
+        "S04 Hajizada, main.tex 467-471",
+        "S01 brief, Table 2",
+        "S01 brief, Capacity Improvements",
+        "S12 earlier record 2026-11-18 neuron program"
+      ],
+      "other_reading": 196608,
+      "note": "32 KB of neuron SRAM (Hajizada et al., Intel-authored) against 192 KB of memory per core with flexible allocation (brief). The smallest documented value is the main reading. 32 KB read as 32,768 bytes holds 4,096 entries of 64 bits, which the compiler's 4,095 neurons fill at one entry each (derived). A third reading, 163,840 bytes, takes neuron state from the 128 KB of synapse SRAM that Hajizada et al. call flexibly partitioned."
+    },
+    "synapse_memory_bytes_per_core": {
+      "value": 131072,
+      "unit": "bytes of synaptic memory per core",
+      "class": "documented",
+      "sources": [
+        "S01 brief, Figure 1",
+        "S08 Davies 2022, slides 13, 14, 16",
+        "S04 Hajizada, main.tex 467-471",
+        "S16 fork resource account"
+      ],
+      "other_reading": null,
+      "note": "'Up to 128 KB synaptic memory' in three Intel sources, read as 131,072 bytes. The placement charges the compiler-derived capacity of 16,000 words of 64 bits (128,000 bytes), below this value."
+    },
+    "cores_per_chip": {
+      "value": 120,
+      "unit": "neuron cores per chip available to a network",
+      "class": "assumed",
+      "sources": [
+        "S06 Abreu, lines 153, 211, 220, 379-392",
+        "S05 Timcheck, lines 17-18, 165-180, 292, 315, 332, 388",
+        "S14 earlier record 2026-11-18 systems",
+        "S01 brief, Table 2",
+        "S03 Shrestha, Loihi2.tex 15 and 24"
+      ],
+      "other_reading": 128,
+      "note": "Intel-authored deployments use at most 120 cores per chip and Sandia's system lists 120 available per chip. The brief gives up to 128, Shrestha et al. 126 or 128 by revision."
+    },
+    "chips_per_board": {
+      "value": 8,
+      "unit": "chips per Kapoho Point board",
+      "class": "demonstrated",
+      "sources": [
+        "S01 brief, Available Loihi 2 Hardware",
+        "S05 Timcheck, lines 17-18, 165-180, 292, 315, 332, 388",
+        "S08 Davies 2022, slides 13, 14, 16"
+      ],
+      "other_reading": null,
+      "note": "Kapoho Point, eight chips, stackable in multiples of eight (brief). Timcheck et al. ran on a Kapoho Point of eight N3D1 chips. A stack of four boards ran at Sandia. A network that needs more chips takes a documented stack (rule R4)."
+    },
+    "group_data_words_max": {
+      "value": 512,
+      "unit": "64-bit words of data shared by the neurons of one population (check ticks, bias shares, period, thresholds)",
+      "class": "assumed",
+      "sources": [
+        "S01 brief, Table 2",
+        "S04 Hajizada, main.tex 360-413",
+        "S01 brief, Table 1"
+      ],
+      "other_reading": 64,
+      "note": "Shared parameters of a population ran on silicon (CLP-SNN, shared threshold and bias increment), their number is undocumented. The main reading bounds them by the brief's largest per-neuron allocation, 4,096, read in bytes as the Loihi cell of the same row, on the condition that a program's shared data cannot exceed what one neuron may allocate. The other reading reads the 4,096 as bits."
+    },
+    "dendritic_accumulators_per_neuron": {
+      "value": 3,
+      "unit": "dendritic accumulator compartments per neuron, each fed by its own connections",
+      "class": "demonstrated",
+      "sources": [
+        "S04 Hajizada, main.tex 360-413",
+        "S04 Hajizada, main.tex 467-471",
+        "S12 earlier record 2026-11-18 neuron program"
+      ],
+      "other_reading": null,
+      "note": "CLP-SNN's prototype neuron has three compartments with distinct connections routed to each, and NeuroFEM two. No maximum is public, so the limit is the most that ran. The path uses one, the merge program of the audit two."
+    }
+  },
+  "mechanisms": {
+    "neuron_program": {
+      "class": "demonstrated",
+      "sources": [
+        "S01 brief, Table 1",
+        "S02 Orchard, background.tex 32-42",
+        "S04 Hajizada, main.tex 467-471",
+        "S07 Meyer, background.tex 31-33, neuromorphicSSM.tex 21-24, results.tex 49, 100"
+      ],
+      "verdict": "The QCFS neuron is a custom program in the documented instruction classes and the timestep counter. Custom programs ran on silicon (CLP-SNN, S4D, NeuroFEM, the PINN). The QCFS program itself has not run, which every Loihi 2 number states."
+    },
+    "integrate_input_and_bias": {
+      "class": "demonstrated",
+      "sources": [
+        "S12 earlier record 2026-11-18 neuron program",
+        "S13 earlier record 2026-11-18 input and bias"
+      ],
+      "verdict": "The membrane adds the accumulated input and a per-neuron bias word at every update, as the spiking PINN ran, with a 24-bit bias as NeuroFEM held one."
+    },
+    "soft_reset_by_subtraction": {
+      "class": "demonstrated",
+      "sources": [
+        "S12 earlier record 2026-11-18 neuron program"
+      ],
+      "verdict": "A binary spike at the threshold with the threshold subtracted ran on silicon in NeuroFEM."
+    },
+    "time_gated_checks": {
+      "class": "documented",
+      "sources": [
+        "S02 Orchard, background.tex 32-42",
+        "S04 Hajizada, main.tex 360-413",
+        "S12 earlier record 2026-11-18 neuron program"
+      ],
+      "verdict": "Checks gated by the timestep counter are documented by Orchard et al. A countdown in state ran in CLP-SNN and a timestep counter in Wang et al. The window of start, stop and stride, and the list read from group data, use these alone."
+    },
+    "group_parameters": {
+      "class": "demonstrated",
+      "sources": [
+        "S04 Hajizada, main.tex 360-413",
+        "S01 brief, Table 1"
+      ],
+      "verdict": "One program per population with parameters shared by its neurons ran in CLP-SNN. Their size is the assumed limit group_data_words_max. The per-check biases are one bias word per neuron and bias shares held as group data, not a table per neuron."
+    },
+    "clearing_per_image_by_the_program": {
+      "class": "documented",
+      "sources": [
+        "S01 brief, Table 1",
+        "S12 earlier record 2026-11-18 neuron program"
+      ],
+      "verdict": "The program clears its state at its own period with MOV of a parameter, as Intel's LIF networks clear each layer at an interval on silicon. It replaces the emulator's reset of the chip between images, which no chip operation provides at no cost."
+    },
+    "graded_input_held_on_chip": {
+      "class": "demonstrated",
+      "sources": [
+        "S03 Shrestha, Applications.tex 65-70, 135-137, 150, 182",
+        "S07 Meyer, background.tex 31-33, neuromorphicSSM.tex 21-24, results.tex 49, 100",
+        "S04 Hajizada, main.tex 360-413"
+      ],
+      "verdict": "Intel's benchmarks inject input stored on chip. The input population holds each pixel and emits it as a graded spike at the ticks of its program, the shares of the image as group data."
+    },
+    "host_write_of_image_values": {
+      "class": "demonstrated",
+      "sources": [
+        "S13 earlier record 2026-11-18 input and bias",
+        "S04 Hajizada, main.tex 582"
+      ],
+      "verdict": "Intel's PilotNet LIF benchmark writes a frame into its input layer from the host before it runs. The write is host input, excluded from time and energy by decision A1, as Intel's benchmarks exclude it."
+    },
+    "graded_payload_times_weight": {
+      "class": "demonstrated",
+      "sources": [
+        "S01 brief, New Functionality",
+        "S10 lava-dl pilotnet_sdnn/utils.py 128-216"
+      ],
+      "verdict": "A graded payload multiplies the weights of its synapses (brief), as the released sigma-delta PilotNet ran."
+    },
+    "parallel_gain_terms": {
+      "class": "demonstrated",
+      "sources": [
+        "S06 Abreu, lines 153, 211, 220, 379-392",
+        "S12 earlier record 2026-11-18 neuron program"
+      ],
+      "verdict": "A gain beyond one mantissa is parallel connections with different exponents, as Abreu et al. describe and the 16-bit PINN ran with two synapse groups."
+    },
+    "shared_kernel_convolution": {
+      "class": "demonstrated",
+      "sources": [
+        "S01 brief, Table 2",
+        "S03 Shrestha, Applications.tex 65-70, 135-137, 150, 182",
+        "S10 lava-dl yolo_kp/run.ipynb cell 23"
+      ],
+      "verdict": "Convolutions store their kernel once per core (brief) and ran in PilotNet SDNN. An undelayed convolution edge of the path is one."
+    },
+    "delayed_dense_or_sparse_connection": {
+      "class": "demonstrated",
+      "sources": [
+        "S09 Lava dense/process.py 189-279, dense/models.py 293-334",
+        "S10 lava-dl netx/blocks/process.py 140-180, 419-470",
+        "S03 Shrestha, Applications.tex 65-70, 135-137, 150, 182",
+        "S04 Hajizada, main.tex 289 and 476"
+      ],
+      "verdict": "Per-synapse delays on dense and sparse connections are documented in Lava and lava-dl and ran in NsSDNet and in Wang et al. A delayed identity shortcut is one, within delay_max."
+    },
+    "delayed_projection_convolution": {
+      "class": "assumed",
+      "sources": [
+        "S10 lava-dl netx/hdf5.py 425-448, 523-542",
+        "S10 lava-dl netx/blocks/process.py 140-180, 419-470"
+      ],
+      "verdict": "No public Intel code builds a delayed convolution. A projection shortcut at a delay of two ticks has a documented form only as a delayed sparse connection, whose synapses are stored per source neuron, and must be charged so. Its delay may instead be held by the merge program of the audit."
+    },
+    "delayed_connection_into_a_convolution_target": {
+      "class": "assumed",
+      "sources": [
+        "S04 Hajizada, main.tex 289 and 476",
+        "S09 Lava dense/process.py 189-279, dense/models.py 293-334"
+      ],
+      "verdict": "No public source shows a delayed connection and a shared-kernel convolution feeding one dendritic accumulator. Machine streaming of the residual networks relies on it at every junction. The merge program of the audit holds the shortcut in a second accumulator and needs no synaptic delay."
+    },
+    "readout_as_graded_spike": {
+      "class": "demonstrated",
+      "sources": [
+        "S10 lava-dl pilotnet_sdnn/utils.py 128-216",
+        "S04 Hajizada, main.tex 360-413",
+        "S01 brief, Table 2"
+      ],
+      "verdict": "The output population sends its membrane at its last check as a graded spike to the host, as the released PilotNet SDNN reads its output. Its payload is bounded by graded_payload_bits and its cost is one message per output neuron and image."
+    },
+    "state_probes_for_verification": {
+      "class": "non-semantic",
+      "sources": [
+        "S01 brief, Table 2",
+        "S01 brief, Table 1"
+      ],
+      "verdict": "The potentials read at every check of every site serve the comparison with the reference only. Neuron state monitoring is documented for development and debug. They carry no cost and no thesis number."
+    },
+    "barrier_timestep": {
+      "class": "demonstrated",
+      "sources": [
+        "S01 brief, Table 2",
+        "S04 Hajizada, main.tex 467-471",
+        "S05 Timcheck, lines 17-18, 165-180, 292, 315, 332, 388"
+      ],
+      "verdict": "A global algorithmic timestep kept by barrier synchronization, accelerated by the routers."
+    },
+    "boards_and_stacks": {
+      "class": "documented",
+      "sources": [
+        "S01 brief, Available Loihi 2 Hardware",
+        "S14 earlier record 2026-11-18 systems"
+      ],
+      "verdict": "A network is placed on one Kapoho Point board of eight chips when it fits and on a stack of boards otherwise, stated per network (rule R4)."
+    },
+    "bulk_load": {
+      "class": "non-semantic",
+      "sources": [
+        "T01 bulk load tests"
+      ],
+      "verdict": "Loading connections from integer arrays gives the connectivity and the run of the sparse load."
+    },
+    "chunked_runs": {
+      "class": "non-semantic",
+      "sources": [
+        "T02 chunked run tests"
+      ],
+      "verdict": "Reading a run in chunks of ticks gives the run of one call."
+    },
+    "scheduler_threads": {
+      "class": "non-semantic",
+      "sources": [
+        "T03 scheduler thread tests"
+      ],
+      "verdict": "The scheduler's threads give the pinned run."
+    },
+    "tie_break_by_source_core": {
+      "class": "non-semantic",
+      "sources": [
+        "T04 tie break tests"
+      ],
+      "verdict": "Equal-time messages are ordered by source core so that every field repeats. Function is unchanged."
+    },
+    "effective_weight_storage": {
+      "class": "non-semantic",
+      "sources": [
+        "T05 effective weight tests"
+      ],
+      "verdict": "The emulator stores m * 2**e per synapse where the chip stores m per synapse and e per connection. The products are exact and within the weight limits."
+    },
+    "strict_range_refusal": {
+      "class": "non-semantic",
+      "sources": [
+        "T06 strict range tests"
+      ],
+      "verdict": "A membrane or input beyond its width stops the run with the site named, so no completed run depends on the chip's wrap or saturation."
+    }
+  }
+}
