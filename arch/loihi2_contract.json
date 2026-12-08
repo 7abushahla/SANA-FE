@@ -60,7 +60,7 @@
       "unit": "netlist exponent e of a weight m * 2**e, one exponent per connection, equal to Lava's weight_exp + 1 for dense and sparse connections (the gain terms) under stored weights 2m (rule R7) and to Lava's weight_exp for a convolution",
       "class": "assumed",
       "sources": [
-        "S11 NxSDK nx_backend.py 52-53, dnn_layers.py 923",
+        "S11 NxSDK 3dc53bf nx_backend.py 52-53, dnn_layers.py 914",
         "S09 Lava dense/models.py 57-108",
         "S13 F4.5 weights and the exponent"
       ],
@@ -72,7 +72,7 @@
       "unit": "netlist exponent e of a weight m * 2**e, one exponent per connection, equal to Lava's weight_exp + 1 for dense and sparse connections (the gain terms) under stored weights 2m (rule R7) and to Lava's weight_exp for a convolution",
       "class": "assumed",
       "sources": [
-        "S11 NxSDK nx_backend.py 52-53, dnn_layers.py 923",
+        "S11 NxSDK 3dc53bf nx_backend.py 52-53, dnn_layers.py 914",
         "S09 Lava dense/models.py 57-108",
         "S09 Lava conv/process.py 14-110",
         "S13 F4.5 weights and the exponent"
@@ -341,31 +341,33 @@
       "verdict": "Per-synapse delays on dense and sparse connections are documented in Lava and lava-dl and ran in NsSDNet and in Wang et al. A delayed identity shortcut is such a connection, within delay_max."
     },
     "junction_of_two_connections": {
-      "class": "documented",
+      "class": "assumed",
       "sources": [
-        "S17 Davies 2018, IEEE Micro, pp. 86-93 and 96",
+        "S17 Davies 2018, IEEE Micro, pp. 83-93 and 96",
         "S01 brief, New Functionality",
         "S01 brief, Capacity Improvements",
+        "S01 brief, Table 2",
         "S02 Orchard, background.tex 22-27 and 51"
       ],
-      "verdict": "A neuron sums the synapse lists of every connection into it in the documented architecture of Loihi, each list in a compressed form of its own, and Loihi 2 keeps that base architecture and its encodings and adds convolutional connections. This is the waiting merge of every residual network. That lists of different kinds share one neuron is derived from Intel's description of Loihi, not shown. It has not run on Loihi 2 in a public deployment, and it rests on the new convolution encoding sharing the base architecture."
+      "verdict": "The waiting merge of every residual network, its second convolution and its shortcut summed in one neuron. Assumed under two conditions. (i) That synapse lists of different kinds, a shared-kernel convolution and a sparse or dense list, share one neuron, a step derived from Intel's description of Loihi as a multigraph whose lists are stored in some compressed form, and not stated. (ii) That this sharing carries to Loihi 2's convolution encoding, which the brief lists as added to the features of Loihi, and which no source states. It has not run on Loihi 2 in public. The other reading needs no such sharing. The second convolution is expanded into sparse or dense lists, one per source neuron, beside the shortcut's sparse list, so that the neuron's fan-in is lists of the kinds Loihi 2 keeps, the documented multigraph (Davies et al. 2018, the brief). It is documented and costs stored words, about cin cout k squared H W weights per expanded convolution, about 21 million for ResNet-20 (about 1.4 chips) and about 302 million for ResNet-18 (about 19 chips)."
     },
     "delayed_connection_into_a_convolution_target": {
-      "class": "documented",
+      "class": "assumed",
       "sources": [
-        "S17 Davies 2018, IEEE Micro, pp. 86-93 and 96",
+        "S17 Davies 2018, IEEE Micro, pp. 83-93 and 96",
         "S04 Hajizada, main.tex 289 and 476",
-        "S01 brief, New Functionality"
+        "S01 brief, Table 2",
+        "S09 Lava dense/process.py 189-279, dense/models.py 293-334"
       ],
-      "verdict": "The junction under machine streaming, its shortcut delayed by one more tick. Its function is that of junction_of_two_connections with a delay on the shortcut's synapses, a property of every synapse (Loihi and Loihi 2). Its charge is delay_resources."
+      "verdict": "The junction under machine streaming, its shortcut one tick later. Assumed under the two conditions of junction_of_two_connections, (i) the derived sharing of one neuron by lists of different kinds and (ii) its unsourced carry-over to Loihi 2's convolution encoding, the delay itself being a property of every synapse (Loihi and Loihi 2). Its charge is delay_resources. The other reading is the same expansion with the shortcut as a delayed sparse list (DelaySparse), documented in function, at the stored words of the expanded convolution."
     },
     "delay_resources": {
       "class": "assumed",
       "sources": [
-        "S17 Davies 2018, IEEE Micro, pp. 86-93 and 96",
+        "S17 Davies 2018, IEEE Micro, pp. 83-93 and 96",
         "S09 Lava dense/process.py 189-279, dense/models.py 293-334"
       ],
-      "verdict": "A delayed synapse consumed delay units of the core on Loihi, traded against its compartments, and no source gives the cost on Loihi 2. The delay field per synapse and any accumulator depth per neuron are charged by an assumption that the placement and the emulator must state."
+      "verdict": "On Loihi the range of delays a core supports (eight delay units, larger values up to 62) was traded against its compartments, and no source gives the cost on Loihi 2. The delay field per synapse and any accumulator depth per neuron are charged by an assumption that the placement and the emulator must state."
     },
     "delayed_projection_convolution": {
       "class": "assumed",
