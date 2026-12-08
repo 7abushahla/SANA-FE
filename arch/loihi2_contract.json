@@ -54,7 +54,7 @@
     },
     "weight_exponent_min": {
       "value": -7,
-      "unit": "netlist exponent e of a weight m * 2**e, equal to Lava's weight_exp + 1 under stored weights 2m (rule R7), one exponent per connection",
+      "unit": "netlist exponent e of a weight m * 2**e, one exponent per connection, equal to Lava's weight_exp + 1 for dense and sparse connections (the gain terms) under stored weights 2m (rule R7) and to Lava's weight_exp for a convolution",
       "class": "assumed",
       "sources": [
         "S11 NxSDK nx_backend.py 52-53, dnn_layers.py 923",
@@ -66,11 +66,12 @@
     },
     "weight_exponent_max": {
       "value": 8,
-      "unit": "netlist exponent e of a weight m * 2**e, equal to Lava's weight_exp + 1 under stored weights 2m (rule R7), one exponent per connection",
+      "unit": "netlist exponent e of a weight m * 2**e, one exponent per connection, equal to Lava's weight_exp + 1 for dense and sparse connections (the gain terms) under stored weights 2m (rule R7) and to Lava's weight_exp for a convolution",
       "class": "assumed",
       "sources": [
         "S11 NxSDK nx_backend.py 52-53, dnn_layers.py 923",
         "S09 Lava dense/models.py 57-108",
+        "S09 Lava conv/process.py 14-110",
         "S13 earlier record 2026-11-18 input and bias"
       ],
       "other_reading": 7,
