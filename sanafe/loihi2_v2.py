@@ -61,8 +61,8 @@ profile, program twice the update time) are the two corners of B. ``added_sensit
 nominal reading under the added form, and ``link_slow`` the nominal reading at the decimal link
 bandwidth, both sensitivities outside the main band. The packet width and the link bandwidth
 are those of the entries ``packet_bits``, ``link_bps`` and ``link_bps_decimal``. B maps nonzero
-lists only, so a setting names no storage, and the slow corner, which the design states on full
-lists, runs on nonzero lists.
+lists only, so a setting names no storage, and the nominal profile and the slow corner, which the
+design states on full lists, run on nonzero lists.
 
 ``load_loihi2_v2(name, network, n_chips, crossing_factor)`` loads the text of the named setting
 through ``sanafe.loihi2_chips.load_loihi2_multichip``. One chip loads the text unchanged. Over
