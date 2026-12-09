@@ -169,7 +169,7 @@
         "S01 brief, Table 1"
       ],
       "other_reading": 64,
-      "note": "No source bounds the data shared by a population at all, so 512 is a proxy, not a documented limit. Shared scalar parameters of a population ran on silicon (CLP-SNN, a shared threshold and bias increment). The proxy is the brief's largest per-neuron allocation, 4,096, read in bytes as the Loihi cell of the same row, on the condition that a program's shared data cannot exceed what one neuron may allocate. The other reading reads the 4,096 as bits."
+      "note": "No source bounds the data shared by a population at all, so 512 is a proxy, not a documented limit. Shared scalar parameters of a population ran on silicon (CLP-SNN, a shared threshold and bias increment). The proxy is the brief's largest per-neuron allocation, 4,096, read in bytes as the Loihi cell of the same row, on the condition that a program's shared data cannot exceed what one neuron may allocate. The other reading reads the 4,096 as bits. A population is charged one word per scalar and one word per entry of each table, as the listing of its form names them (neuron_program.layout, group_words), so a list form of n checks holds 2n + 3 words (its check ticks and its shares, beside k_period, theta and v0). The packed count, fields of 16 and 24 bits sharing 64-bit words (layout, group_words_64), is reported beside it."
     },
     "dendritic_accumulators_per_neuron": {
       "value": 3,
@@ -182,6 +182,87 @@
       ],
       "other_reading": null,
       "note": "CLP-SNN's prototype neuron has three compartments with distinct connections routed to each, and NeuroFEM two. No maximum is public, so the limit is the most that ran. The path uses one, the merge program of the audit two."
+    },
+    "bytes_per_neuron": {
+      "value": 8,
+      "unit": "bytes of neuron memory that one neuron of the neuron program occupies",
+      "class": "assumed",
+      "sources": [
+        "S04 Hajizada, main.tex 467-471",
+        "S10 lava-dl yolo_kp/run.ipynb cell 23",
+        "S12 F1.20 Uludag 64-bit states",
+        "S01 brief, Table 2"
+      ],
+      "other_reading": 24,
+      "note": "32,768 bytes of neuron memory per core (Hajizada et al.) over the compiler's 4,095 neurons per core is at most 8 bytes per neuron at full occupancy (derived), one 64-bit entry. The program's words fit one entry only when the membrane, the bias word and the local tick (24 + 24 + 16 bits) are packed into it, which rests on Uludag et al. alone (8-, 16- and 24-bit variables inside 64-bit states, through [S12] F1.20). The other reading holds each word in its own 64-bit entry, 24 bytes for a site neuron and 16 for an input neuron (neuron_program.layout, bytes_per_neuron_unpacked), so a core holds min(4,095, 32,768 // 24) = 1,365 site neurons and 2,048 input neurons. The check reads the value as a bound on the program's packed footprint. The other reading is a larger footprint, not a tighter bound, so the listing of other readings never names it, and the placement reports its cores and chips under it (placement.place, footprint unpacked)."
+    },
+    "registers_per_program": {
+      "value": 2,
+      "unit": "general-purpose registers that a neuron program names",
+      "class": "assumed",
+      "sources": [
+        "S12 F1.20 Uludag 64-bit states",
+        "S01 brief, Table 1"
+      ],
+      "other_reading": null,
+      "unstated": [
+        "other_reading"
+      ],
+      "note": "Uludag et al. (third party, through [S12] F1.20) give two general-purpose registers of 64 bits beside the register that holds the state being processed and one for temporaries from other units. Intel gives no register file (the brief's Table 1 lists instruction classes only), so the other reading states no bound. Every form of the neuron program names r0 and r1 only (neuron_program.resources), so it holds under both readings and rests on neither, and a listing that names a third register is refused."
+    },
+    "tick_counter_bits": {
+      "value": 16,
+      "unit": "bits of the program's local tick k, signed, which holds the period (packed by stride in the window forms)",
+      "class": "assumed",
+      "sources": [
+        "S12 F1.20 Uludag 64-bit states",
+        "S01 brief, Table 1"
+      ],
+      "other_reading": 24,
+      "note": "The local tick takes the 16 bits that the membrane and the bias word (24 bits each) leave of the packed 64-bit entry (bytes_per_neuron). A period whose counter word does not fit is refused, never wrapped. Under the unpacked reading the tick takes its own entry and may be a 24-bit variable, the widest that Uludag et al. name, so the other reading is looser and never listed. The timestep counter of Orchard et al. is not used, and its width is not established."
+    },
+    "arithmetic_result_bits": {
+      "value": 24,
+      "unit": "bits of every ADD result and MUL_SHR product of the neuron program, signed",
+      "class": "assumed",
+      "sources": [
+        "S07 Meyer, background.tex 31-33, neuromorphicSSM.tex 21-24, results.tex 49, 100",
+        "S12 F1.20 Uludag 64-bit states",
+        "S01 brief, Table 1"
+      ],
+      "other_reading": 64,
+      "note": "No source gives the width of the program's arithmetic. The program refuses every ADD result and every MUL_SHR product beyond the 24 bits of a state word (state_bits), the integrated membrane and the membrane before the subtraction among them (neuron_program, Task 2), and nothing is wrapped. The other reading is the 64 bits of Uludag et al.'s general-purpose registers, looser, so it never lists anything."
+    },
+    "instructions_per_program": {
+      "value": null,
+      "unit": "instructions of one neuron program listing",
+      "class": "assumed",
+      "sources": [
+        "S12 F1.20 Uludag 64-bit states",
+        "S01 brief, Table 1"
+      ],
+      "other_reading": null,
+      "unstated": [
+        "value",
+        "other_reading"
+      ],
+      "note": "No source bounds the length of a neuron program. Intel states none, and Uludag et al. state that each computational block executes a limited number of instructions, with no value ([S12] F1.20). The lengths of the listings (neuron_program.resources) at 32 checks are input 36, input_list 361, window 51, list 376, output 26 instructions. The list forms grow by 11 instructions per check, to 728 for the list form at 64 checks. If a limit is below a list form's length, the documented remedy within Table 1's classes is to split a list into a few arithmetic runs, each a window, whose code grows with the runs and not with the checks. That form is not written. The lengths are recorded and checked against no value."
+    },
+    "axon_counts_per_core": {
+      "value": 4096,
+      "unit": "input-side distribution lists (Naxin) and output-side fan-out edges (Naxout) per core, each",
+      "class": "assumed",
+      "sources": [
+        "S17 Davies 2018, IEEE Micro, pp. 83-93 and 96",
+        "S18 NxTF, main.tex 219-240",
+        "S04 Hajizada, main.tex 289 and 476",
+        "S01 brief, Table 2"
+      ],
+      "other_reading": null,
+      "unstated": [
+        "other_reading"
+      ],
+      "note": "Loihi's limits (Davies et al., p. 89, and NxTF's table of resource constraints), 4,096 core-to-core fan-out edges (Naxout) and 4,096 distribution lists (Naxin) per core. Loihi 2 has per-core fan-in and fan-out axon limits (Hajizada et al., line 289) with no public value, so the other reading states none. The brief gives Loihi 2's axon routing up to 256 times the compression of Loihi and adds shared synapses for convolution and core fan-out list compression, so Loihi's counts are likely loose for Loihi 2. Not charged. The placement holds no account of axons, and Loihi's per-neuron count of distribution lists does not describe a shared-kernel convolution of Loihi 2, whose encoding the brief does not detail."
     }
   },
   "mechanisms": {
@@ -322,13 +403,6 @@
         "T05 effective weight tests"
       ],
       "verdict": "The emulator stores m * 2**e per synapse where the chip stores m per synapse and e per connection. The products are exact and within the weight limits."
-    },
-    "axon_counts_per_core": {
-      "class": "assumed",
-      "sources": [
-        "S04 Hajizada, main.tex 289 and 476"
-      ],
-      "verdict": "Per-core fan-in and fan-out axon limits exist (Hajizada et al.) and no value is public, so no cap is imposed."
     },
     "delayed_dense_or_sparse_connection": {
       "class": "demonstrated",
